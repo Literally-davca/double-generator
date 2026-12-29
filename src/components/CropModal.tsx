@@ -8,7 +8,7 @@ export interface CropModalProps {
   symbol: SymbolItem | null;
   onClose: () => void;
   onSave: (symbolId: string, crop: CropConfig) => Promise<void>;
-  onApplyShapeToAll: (shape: CropShape) => Promise<void>;
+  onApplyShapeToAll?: (shape: CropShape) => Promise<void>;
   onReplaceImage: (symbolId: string) => void;
 }
 
@@ -100,6 +100,7 @@ export function CropModal({
   };
 
   const handleApplyAll = async () => {
+    if (!onApplyShapeToAll) return;
     setSaving(true);
     try {
       await onSave(symbol.id, draft);
@@ -281,14 +282,16 @@ export function CropModal({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleApplyAll}
-              className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg-body hover:border-line-strong hover:bg-surface-muted disabled:opacity-50"
-            >
-              {t("cropApplyAll")}
-            </button>
+            {onApplyShapeToAll && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleApplyAll}
+                className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg-body hover:border-line-strong hover:bg-surface-muted disabled:opacity-50"
+              >
+                {t("cropApplyAll")}
+              </button>
+            )}
             <button
               type="button"
               disabled={saving}

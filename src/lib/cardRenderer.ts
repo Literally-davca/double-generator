@@ -311,30 +311,75 @@ export async function renderBackCardAtCenter(
     }
   }
 
-  // 3. Motif (image and/or text) scaled by motifScale (10..120%)
+  // 3. Motif (image and/or text) with full 1:1 image controls (fit, offset, rotation, flip, radius, frame, opacity)
   const motifScale = back.motifScale / 100;
-  const showImage = (back.mode === "image" || back.mode === "both") && (back.croppedImageDataUrl || back.imageDataUrl);
-  const showText = (back.mode === "text" || back.mode === "both") && back.text.trim().length > 0;
+  const showImage =
+    (back.mode === "image" || back.mode === "both") &&
+    Boolean(back.croppedImageDataUrl || back.imageDataUrl);
+  const showText =
+    (back.mode === "text" || back.mode === "both") && back.text.trim().length > 0;
+  const textPos = back.textPosition || "below";
 
   if (showImage) {
     const src = back.croppedImageDataUrl || back.imageDataUrl;
     if (src) {
       try {
         const img = await getCachedImage(src);
-        if (back.imageFit === "cover" && back.mode === "image") {
+        const offsetXPx = ((back.imageOffsetX || 0) / 100) * frontRadius;
+        const offsetYPx = ((back.imageOffsetY || 0) / 100) * frontRadius;
+        const autoShiftY =
+          showText && back.imageFit !== "cover"
+            ? textPos === "below"
+              ? -frontRadius * 0.14 * Math.min(1.1, motifScale)
+              : textPos === "above"
+                ? frontRadius * 0.14 * Math.min(1.1, motifScale)
+                : 0
+            : 0;
+
+        let dw: number;
+        let dh: number;
+        if (back.imageFit === "cover") {
           const diam = backRadius * 2 * Math.max(1, motifScale);
           const ratio = Math.max(diam / img.naturalWidth, diam / img.naturalHeight);
-          const dw = img.naturalWidth * ratio;
-          const dh = img.naturalHeight * ratio;
-          ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+          dw = img.naturalWidth * ratio;
+          dh = img.naturalHeight * ratio;
         } else {
-          const targetBox = frontRadius * 1.42 * motifScale;
+          const targetBox = frontRadius * 1.44 * motifScale;
           const ratio = Math.min(targetBox / img.naturalWidth, targetBox / img.naturalHeight);
-          const dw = img.naturalWidth * ratio;
-          const dh = img.naturalHeight * ratio;
-          const imgCy = showText ? cy - frontRadius * 0.14 * motifScale : cy;
-          ctx.drawImage(img, cx - dw / 2, imgCy - dh / 2, dw, dh);
+          dw = img.naturalWidth * ratio;
+          dh = img.naturalHeight * ratio;
         }
+
+        const imgCx = cx + offsetXPx;
+        const imgCy = cy + autoShiftY + offsetYPx;
+        const cornerR = ((back.imageRadius || 0) / 100) * (Math.min(dw, dh) * 0.5);
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.1, Math.min(1, (back.imageOpacity ?? 100) / 100));
+        ctx.translate(imgCx, imgCy);
+        ctx.rotate(((back.imageRotation || 0) * Math.PI) / 180);
+        ctx.scale(back.imageFlipH ? -1 : 1, back.imageFlipV ? -1 : 1);
+
+        // Clip rounded corners / circle mask around image
+        if (cornerR > 0.5 && back.imageFit !== "cover") {
+          ctx.save();
+          drawRoundedRect(ctx, -dw / 2, -dh / 2, dw, dh, cornerR);
+          ctx.clip();
+          ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        }
+
+        // Optional frame around the image
+        if (back.imageFrameEnabled && back.imageFit !== "cover") {
+          drawRoundedRect(ctx, -dw / 2, -dh / 2, dw, dh, cornerR);
+          ctx.strokeStyle = back.imageFrameColor || "#2563eb";
+          ctx.lineWidth = Math.max(1.5, (back.imageFrameWidth || 3) * (frontSizePx / 320));
+          ctx.stroke();
+        }
+
+        ctx.restore();
       } catch {
         // ignore
       }
@@ -343,13 +388,34 @@ export async function renderBackCardAtCenter(
 
   if (showText) {
     const text = back.text.trim();
-    const fontPx = Math.max(10, Math.round(frontRadius * 0.22 * motifScale));
-    ctx.fillStyle = back.textColor || "#1d4ed8";
+    const fontPx = Math.max(10, Math.round(frontRadius * 0.22 * Math.min(1.25, motifScale)));
     ctx.font = `700 ${fontPx}px ${back.fontFamily || "Inter, sans-serif"}`;
+    const maxW = frontRadius * 1.62;
+    const textY = !showImage
+      ? cy
+      : textPos === "below"
+        ? cy + frontRadius * 0.52
+        : textPos === "above"
+          ? cy - frontRadius * 0.52
+          : cy;
+
+    if (back.textPill) {
+      const tw = Math.min(maxW, ctx.measureText(text).width);
+      const padX = fontPx * 0.65;
+      const padY = fontPx * 0.32;
+      const pillW = tw + padX * 2;
+      const pillH = fontPx + padY * 2;
+      drawRoundedRect(ctx, cx - pillW / 2, textY - pillH / 2, pillW, pillH, pillH * 0.42);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.12)";
+      ctx.lineWidth = Math.max(1, frontSizePx * 0.004);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = back.textColor || "#1d4ed8";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const maxW = frontRadius * 1.55 * Math.min(1.2, motifScale + 0.15);
-    const textY = showImage ? cy + frontRadius * 0.44 * motifScale : cy;
     ctx.fillText(text, cx, textY, maxW);
   }
 

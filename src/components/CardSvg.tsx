@@ -260,20 +260,29 @@ export interface BackCardSvgProps {
   settings: DobbleSettings;
   sizePx: number;
   cardSizeMm: number;
+  interactiveImage?: boolean;
+  onPointerDownBackImage?: (e: React.PointerEvent<SVGGElement>) => void;
 }
 
 /**
- * Renders the card back with exact physical bleed scaling relative to cardSizeMm
- * and an optional dashed nominal cutline at front-card dimensions.
+ * Renders the card back with exact physical bleed scaling relative to cardSizeMm,
+ * full 1:1 image controls (fit, offset, rotation, flip, radius, frame, opacity),
+ * text placement & optional pill, and dashed nominal cutline.
  */
-export function BackCardSvg({ settings, sizePx, cardSizeMm }: BackCardSvgProps) {
+export function BackCardSvg({
+  settings,
+  sizePx,
+  cardSizeMm,
+  interactiveImage = false,
+  onPointerDownBackImage,
+}: BackCardSvgProps) {
   const uid = useId().replace(/:/g, "");
   const clipId = `back-clip-${uid}`;
+  const imgClipId = `back-img-clip-${uid}`;
   const patId = `back-pat-${uid}`;
   const back = settings.backside;
 
   // ViewBox is 1200x1200 centered at (600, 600); nominal front card radius = 475
-  // 1 mm in viewBox units = 950 / cardSizeMm
   const unitsPerMm = 950 / Math.max(30, cardSizeMm);
   const frontR = 475;
   const bleedUnits = back.bleedMm * unitsPerMm;
@@ -283,6 +292,58 @@ export function BackCardSvg({ settings, sizePx, cardSizeMm }: BackCardSvgProps) 
   const imgSrc = back.croppedImageDataUrl || back.imageDataUrl;
   const showImage = (back.mode === "image" || back.mode === "both") && Boolean(imgSrc);
   const showText = (back.mode === "text" || back.mode === "both") && back.text.trim().length > 0;
+  const textPos = back.textPosition || "below";
+
+  // Image box geometry in 1200x1200 coordinates
+  const imgAspect =
+    back.imageCrop?.shape === "free"
+      ? Math.max(0.5, Math.min(2, back.imageCrop.aspectRatio || 1))
+      : 1;
+  const coverBox = backR * 2 * Math.max(1, motifScale);
+  const containBox = frontR * 1.44 * motifScale;
+  const imgW =
+    back.imageFit === "cover"
+      ? coverBox
+      : imgAspect >= 1
+        ? containBox
+        : containBox * imgAspect;
+  const imgH =
+    back.imageFit === "cover"
+      ? coverBox
+      : imgAspect >= 1
+        ? containBox / imgAspect
+        : containBox;
+
+  const autoShiftY =
+    showText && back.imageFit !== "cover"
+      ? textPos === "below"
+        ? -frontR * 0.14 * Math.min(1.1, motifScale)
+        : textPos === "above"
+          ? frontR * 0.14 * Math.min(1.1, motifScale)
+          : 0
+      : 0;
+  const imgCx = 600 + ((back.imageOffsetX || 0) / 100) * frontR;
+  const imgCy = 600 + autoShiftY + ((back.imageOffsetY || 0) / 100) * frontR;
+  const imgRx =
+    back.imageFit === "cover"
+      ? 0
+      : ((back.imageRadius || 0) / 100) * (Math.min(imgW, imgH) * 0.5);
+  const imgOpacity = Math.max(0.1, Math.min(1, (back.imageOpacity ?? 100) / 100));
+  const flipX = back.imageFlipH ? -1 : 1;
+  const flipY = back.imageFlipV ? -1 : 1;
+  const imgRot = back.imageRotation || 0;
+
+  const textFontSize = Math.max(26, Math.round(frontR * 0.22 * Math.min(1.25, motifScale)));
+  const textY = !showImage
+    ? 600
+    : textPos === "below"
+      ? 600 + frontR * 0.52
+      : textPos === "above"
+        ? 600 - frontR * 0.52
+        : 600;
+  const trimmedText = back.text.trim();
+  const estPillW = Math.min(frontR * 1.7, trimmedText.length * textFontSize * 0.66 + textFontSize * 1.3);
+  const estPillH = textFontSize * 1.64;
 
   return (
     <svg
@@ -296,6 +357,18 @@ export function BackCardSvg({ settings, sizePx, cardSizeMm }: BackCardSvgProps) 
         <clipPath id={clipId}>
           {renderCardShapeEl(settings.cardShape, 600, 600, backR, {})}
         </clipPath>
+        {imgRx > 0.5 && (
+          <clipPath id={imgClipId}>
+            <rect
+              x={-imgW / 2}
+              y={-imgH / 2}
+              width={imgW}
+              height={imgH}
+              rx={imgRx}
+              ry={imgRx}
+            />
+          </clipPath>
+        )}
         {back.pattern === "dots" && (
           <pattern id={patId} width="64" height="64" patternUnits="userSpaceOnUse">
             <circle cx="32" cy="32" r="8" fill={back.patternColor || "rgba(37,99,235,0.14)"} />
@@ -337,41 +410,66 @@ export function BackCardSvg({ settings, sizePx, cardSizeMm }: BackCardSvgProps) 
           })}
 
         {showImage && imgSrc && (
-          back.imageFit === "cover" && back.mode === "image" ? (
-            <image
-              href={imgSrc}
-              x={600 - backR * Math.max(1, motifScale)}
-              y={600 - backR * Math.max(1, motifScale)}
-              width={backR * 2 * Math.max(1, motifScale)}
-              height={backR * 2 * Math.max(1, motifScale)}
-              preserveAspectRatio="xMidYMid slice"
-            />
-          ) : (
-            <image
-              href={imgSrc}
-              x={600 - frontR * 0.72 * motifScale}
-              y={(showText ? 600 - frontR * 0.14 * motifScale : 600) - frontR * 0.72 * motifScale}
-              width={frontR * 1.44 * motifScale}
-              height={frontR * 1.44 * motifScale}
-              preserveAspectRatio="xMidYMid meet"
-            />
-          )
+          <g
+            transform={`translate(${imgCx.toFixed(1)}, ${imgCy.toFixed(1)}) rotate(${imgRot}) scale(${flipX}, ${flipY})`}
+            opacity={imgOpacity}
+            className={interactiveImage ? "cursor-grab active:cursor-grabbing" : undefined}
+            onPointerDown={interactiveImage ? onPointerDownBackImage : undefined}
+          >
+            <g clipPath={imgRx > 0.5 ? `url(#${imgClipId})` : undefined}>
+              <image
+                href={imgSrc}
+                x={-imgW / 2}
+                y={-imgH / 2}
+                width={imgW}
+                height={imgH}
+                preserveAspectRatio={back.imageFit === "cover" ? "xMidYMid slice" : "xMidYMid meet"}
+              />
+            </g>
+            {back.imageFrameEnabled && back.imageFit !== "cover" && (
+              <rect
+                x={-imgW / 2}
+                y={-imgH / 2}
+                width={imgW}
+                height={imgH}
+                rx={imgRx}
+                ry={imgRx}
+                fill="none"
+                stroke={back.imageFrameColor || "#2563eb"}
+                strokeWidth={Math.max(4, (back.imageFrameWidth || 3) * 3.5)}
+              />
+            )}
+          </g>
         )}
 
         {showText && (
-          <text
-            x={600}
-            y={showImage ? 600 + frontR * 0.48 * motifScale : 600}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill={back.textColor || "#1d4ed8"}
-            fontFamily={back.fontFamily || "Inter, sans-serif"}
-            fontSize={Math.max(26, Math.round(frontR * 0.22 * motifScale))}
-            fontWeight={800}
-            letterSpacing="3"
-          >
-            {back.text.trim()}
-          </text>
+          <g className="pointer-events-none">
+            {back.textPill && (
+              <rect
+                x={600 - estPillW / 2}
+                y={textY - estPillH / 2}
+                width={estPillW}
+                height={estPillH}
+                rx={estPillH * 0.42}
+                fill="rgba(255, 255, 255, 0.92)"
+                stroke="rgba(15, 23, 42, 0.12)"
+                strokeWidth={3.5}
+              />
+            )}
+            <text
+              x={600}
+              y={textY}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill={back.textColor || "#1d4ed8"}
+              fontFamily={back.fontFamily || "Inter, sans-serif"}
+              fontSize={textFontSize}
+              fontWeight={800}
+              letterSpacing="3"
+            >
+              {trimmedText}
+            </text>
+          </g>
         )}
       </g>
 

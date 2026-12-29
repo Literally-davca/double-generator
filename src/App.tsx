@@ -19,6 +19,7 @@ import { CardsGridView } from "./components/CardsGridView";
 import { PlaytestView } from "./components/PlaytestView";
 import { RightInspector } from "./components/RightInspector";
 import { CropModal } from "./components/CropModal";
+import { SymbolLightbox } from "./components/SymbolLightbox";
 import { ExportModal } from "./components/ExportModal";
 import { PrintDialog } from "./components/PrintDialog";
 import { StatusBar } from "./components/StatusBar";
@@ -42,6 +43,8 @@ export default function App() {
   const [zoom, setZoom] = useState(100);
 
   const [cropSymbolId, setCropSymbolId] = useState<string | null>(null);
+  const [cropBacksideOpen, setCropBacksideOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -81,7 +84,17 @@ export default function App() {
   const selectedSymbol = project.symbols[safeSymbolIndex] ?? null;
   const cropTargetSymbol = cropSymbolId
     ? project.symbols.find((s) => s.id === cropSymbolId) ?? null
-    : null;
+    : cropBacksideOpen && project.settings.backside.imageDataUrl
+      ? {
+          id: "__backside__",
+          kind: "image" as const,
+          imageDataUrl: project.settings.backside.imageDataUrl,
+          croppedDataUrl: project.settings.backside.croppedImageDataUrl ?? undefined,
+          filename: lang === "cs" ? "Obrázek zadní strany" : "Backside image",
+          caption: lang === "cs" ? "Obrázek zadní strany" : "Backside image",
+          crop: project.settings.backside.imageCrop,
+        }
+      : null;
 
   // Global keyboard shortcuts (Undo/Redo, Save, Print, Ribbon toggle, Paste image)
   useEffect(() => {
@@ -400,6 +413,7 @@ export default function App() {
           selectedSymbolIndex={safeSymbolIndex}
           selectedCardIndex={safeCardIndex}
           onSelectSymbol={(idx) => setSelectedSymbolIndex(idx)}
+          onOpenSymbolLightbox={(idx) => setLightboxIndex(idx)}
           onSelectCard={(idx) => {
             setSelectedCardIndex(idx);
             setSelectedSlot(null);
@@ -429,6 +443,19 @@ export default function App() {
           onDeleteSymbol={(id) => {
             store.deleteSymbol(id);
             setSelectedSlot(null);
+          }}
+          onReorderSymbol={(from, to) => {
+            store.reorderSymbols(from, to);
+            setSelectedSlot(null);
+          }}
+          onActivateSymbol={(from) => {
+            store.activateOverLimitSymbol(from);
+            setSelectedSlot(null);
+            showToast(
+              lang === "cs"
+                ? "Symbol přesunut do aktivní sady"
+                : "Symbol moved into active deck",
+            );
           }}
         />
 
@@ -517,6 +544,7 @@ export default function App() {
                   }
                 }}
                 onUpdateSlotOverride={store.setSlotOverride}
+                onUpdateBackside={store.updateBacksideSettings}
               />
             )}
 
@@ -585,6 +613,7 @@ export default function App() {
           onUpdateCaption={store.updateCaptionSettings}
           onUpdateBackside={store.updateBacksideSettings}
           onUploadBacksideImage={() => backsideImageInputRef.current?.click()}
+          onCropBacksideImage={() => setCropBacksideOpen(true)}
           onRemoveBacksideImage={() =>
             store.updateBacksideSettings({
               imageDataUrl: null,
@@ -592,6 +621,14 @@ export default function App() {
               mode: "text",
             })
           }
+          onResetBacksideImage={() => {
+            store.resetBacksideImageTransform();
+            showToast(
+              lang === "cs"
+                ? "Obrázek zadní strany vycentrován"
+                : "Backside image centered",
+            );
+          }}
         />
       </div>
 
@@ -608,19 +645,64 @@ export default function App() {
       )}
 
       {/* Modals */}
+      <SymbolLightbox
+        lang={lang}
+        symbols={project.symbols}
+        activeIndex={lightboxIndex}
+        requiredSymbols={variant.totalSymbols}
+        onClose={() => setLightboxIndex(null)}
+        onNavigate={(nextIdx) => {
+          setLightboxIndex(nextIdx);
+          setSelectedSymbolIndex(nextIdx);
+        }}
+        onUpdateCaption={store.updateSymbolCaption}
+        onQuickCropChange={async (id, crop) => {
+          await store.updateSymbolCrop(id, crop);
+          showToast(lang === "cs" ? "Výřez aktualizován" : "Crop updated");
+        }}
+        onOpenDetailedCrop={(id) => setCropSymbolId(id)}
+        onReplaceImage={triggerReplaceImage}
+      />
+
       <CropModal
         lang={lang}
         symbol={cropTargetSymbol}
-        onClose={() => setCropSymbolId(null)}
+        onClose={() => {
+          setCropSymbolId(null);
+          setCropBacksideOpen(false);
+        }}
         onSave={async (id, crop) => {
-          await store.updateSymbolCrop(id, crop);
-          showToast(lang === "cs" ? "Ořez uložen" : "Crop saved");
+          if (id === "__backside__") {
+            await store.updateBacksideImageCrop(crop);
+            showToast(
+              lang === "cs"
+                ? "Ořez obrázku zadní strany uložen"
+                : "Backside image crop saved",
+            );
+          } else {
+            await store.updateSymbolCrop(id, crop);
+            showToast(lang === "cs" ? "Ořez uložen" : "Crop saved");
+          }
         }}
-        onApplyShapeToAll={async (shape) => {
-          await store.applyCropShapeToAll(shape);
-          showToast(lang === "cs" ? "Tvar výřezu použit na všechny obrázky" : "Crop shape applied to all");
+        onApplyShapeToAll={
+          cropBacksideOpen
+            ? undefined
+            : async (shape) => {
+                await store.applyCropShapeToAll(shape);
+                showToast(
+                  lang === "cs"
+                    ? "Tvar výřezu použit na všechny obrázky"
+                    : "Crop shape applied to all",
+                );
+              }
+        }
+        onReplaceImage={(id) => {
+          if (id === "__backside__") {
+            backsideImageInputRef.current?.click();
+          } else {
+            triggerReplaceImage(id);
+          }
         }}
-        onReplaceImage={triggerReplaceImage}
       />
 
       <ExportModal

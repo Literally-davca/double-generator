@@ -4,6 +4,8 @@ import { translate } from "../lib/i18n";
 import { ICONS, MdiIcon } from "./icons";
 import { CardSvg } from "./CardSvg";
 
+const SYMBOL_DND_MIME = "application/x-dobble-symbol";
+
 export interface LeftSidebarProps {
   lang: Language;
   tab: "symbols" | "cards";
@@ -16,6 +18,7 @@ export interface LeftSidebarProps {
   selectedSymbolIndex: number;
   selectedCardIndex: number;
   onSelectSymbol: (index: number) => void;
+  onOpenSymbolLightbox: (index: number) => void;
   onSelectCard: (cardIndex: number) => void;
   onAddImages: () => void;
   onDropFiles: (files: FileList) => void;
@@ -26,6 +29,8 @@ export interface LeftSidebarProps {
   onCropSymbol: (symbolId: string) => void;
   onReplaceImage: (symbolId: string) => void;
   onDeleteSymbol: (symbolId: string) => void;
+  onReorderSymbol: (fromIndex: number, toIndex: number) => void;
+  onActivateSymbol: (fromIndex: number) => void;
 }
 
 export function LeftSidebar({
@@ -40,6 +45,7 @@ export function LeftSidebar({
   selectedSymbolIndex,
   selectedCardIndex,
   onSelectSymbol,
+  onOpenSymbolLightbox,
   onSelectCard,
   onAddImages,
   onDropFiles,
@@ -50,28 +56,43 @@ export function LeftSidebar({
   onCropSymbol,
   onReplaceImage,
   onDeleteSymbol,
+  onReorderSymbol,
+  onActivateSymbol,
 }: LeftSidebarProps) {
+  const cs = lang === "cs";
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
-  const [dragOver, setDragOver] = useState(false);
+  const [fileDragOver, setFileDragOver] = useState(false);
+  const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
   const filledCount = Math.min(symbols.length, requiredSymbols);
   const hasAnyImageCaption = symbols.some((s) => s.kind === "image" && s.caption.trim().length > 0);
   const extraCount = Math.max(0, symbols.length - requiredSymbols);
 
+  const isInternalSymbolDrag = (dt: DataTransfer) =>
+    draggingIdx !== null || Array.from(dt.types).includes(SYMBOL_DND_MIME);
+
   return (
     <aside
       onDragOver={(e) => {
+        if (isInternalSymbolDrag(e.dataTransfer)) return;
         e.preventDefault();
-        setDragOver(true);
+        setFileDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (isInternalSymbolDrag(e.dataTransfer)) return;
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFileDragOver(false);
+        }
+      }}
       onDrop={(e) => {
+        if (isInternalSymbolDrag(e.dataTransfer)) return;
         e.preventDefault();
-        setDragOver(false);
+        setFileDragOver(false);
         if (e.dataTransfer.files?.length) onDropFiles(e.dataTransfer.files);
       }}
-      className={`ep-no-print flex w-[308px] shrink-0 flex-col border-r border-line bg-surface transition-colors ${
-        dragOver ? "bg-accent-tint ring-2 ring-inset ring-primary" : ""
+      className={`ep-no-print flex w-[316px] shrink-0 flex-col border-r border-line bg-surface transition-colors ${
+        fileDragOver ? "bg-accent-tint ring-2 ring-inset ring-primary" : ""
       }`}
     >
       {/* Top Tabs: Symbols | Cards */}
@@ -157,10 +178,10 @@ export function LeftSidebar({
               >
                 <MdiIcon path={ICONS.imageAdd} size={32} className="mb-2 text-primary" />
                 <p className="text-xs font-semibold text-fg">
-                  {lang === "cs" ? "Přetáhni obrázky sem nebo klikni" : "Drop images here or click"}
+                  {cs ? "Přetáhni obrázky sem nebo klikni" : "Drop images here or click"}
                 </p>
                 <p className="mt-1 text-[11px] text-fg-muted">
-                  {lang === "cs"
+                  {cs
                     ? `Potřeba ${requiredSymbols} symbolů (nebo vlož Ctrl+V)`
                     : `Need ${requiredSymbols} symbols (or paste Ctrl+V)`}
                 </p>
@@ -170,105 +191,200 @@ export function LeftSidebar({
             {symbols.map((sym, idx) => {
               const isUnused = idx >= requiredSymbols;
               const isSelected = selectedSymbolIndex === idx;
+              const isDragging = draggingIdx === idx;
+              const showDropLineBefore =
+                dropTargetIdx === idx && draggingIdx !== null && draggingIdx !== idx;
+
               return (
-                <div
-                  key={sym.id}
-                  onClick={() => onSelectSymbol(idx)}
-                  className={`group flex cursor-pointer items-center gap-2 rounded-xl border p-1.5 transition-all ${
-                    isSelected
-                      ? "border-primary bg-accent-tint shadow-[0_0_0_1px_rgba(37,99,235,0.14)]"
-                      : "border-line-subtle bg-surface hover:border-line hover:bg-canvas-hover"
-                  } ${isUnused ? "opacity-55" : ""}`}
-                >
-                  {/* Thumbnail */}
+                <div key={sym.id}>
+                  {/* Clear visual divider before over-limit tray */}
+                  {idx === requiredSymbols && (
+                    <div className="my-2.5 flex items-center gap-2 px-1">
+                      <span className="h-px flex-1 bg-warning/35" />
+                      <span className="rounded-full border border-warning-line bg-warning-tint px-2.5 py-0.5 text-[10.5px] font-bold text-warning">
+                        {cs
+                          ? `Nad limit — zásobník (${extraCount})`
+                          : `Over limit — tray (${extraCount})`}
+                      </span>
+                      <span className="h-px flex-1 bg-warning/35" />
+                    </div>
+                  )}
+
+                  {/* Blue insertion line during drag & drop */}
+                  {showDropLineBefore && (
+                    <div className="mb-1 h-0.5 rounded-full bg-primary shadow-[0_0_0_2px_rgba(37,99,235,0.2)]" />
+                  )}
+
                   <div
-                    className={`relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden border border-line bg-surface-subtle ${
-                      sym.kind === "image" && sym.crop.shape === "circle" ? "rounded-full" : "rounded-lg"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(SYMBOL_DND_MIME, String(idx));
+                      e.dataTransfer.effectAllowed = "move";
+                      setDraggingIdx(idx);
+                    }}
+                    onDragOver={(e) => {
+                      if (!isInternalSymbolDrag(e.dataTransfer)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dropTargetIdx !== idx) setDropTargetIdx(idx);
+                    }}
+                    onDrop={(e) => {
+                      if (!isInternalSymbolDrag(e.dataTransfer)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const raw = e.dataTransfer.getData(SYMBOL_DND_MIME);
+                      const from = draggingIdx ?? (raw !== "" ? Number(raw) : null);
+                      if (from !== null && !Number.isNaN(from) && from !== idx) {
+                        onReorderSymbol(from, idx);
+                        onSelectSymbol(idx);
+                      }
+                      setDraggingIdx(null);
+                      setDropTargetIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingIdx(null);
+                      setDropTargetIdx(null);
+                    }}
+                    onClick={() => onSelectSymbol(idx)}
+                    onDoubleClick={() => onOpenSymbolLightbox(idx)}
+                    className={`group flex cursor-pointer items-center gap-1.5 rounded-xl border p-1.5 transition-all ${
+                      isDragging
+                        ? "opacity-40 border-dashed border-primary bg-accent-tint"
+                        : isSelected
+                          ? "border-primary bg-accent-tint shadow-[0_0_0_1px_rgba(37,99,235,0.14)]"
+                          : isUnused
+                            ? "border-line-subtle bg-surface-subtle/80 opacity-80 hover:border-line hover:bg-canvas-hover hover:opacity-100"
+                            : "border-line-subtle bg-surface hover:border-line hover:bg-canvas-hover"
                     }`}
                   >
-                    <span className="absolute left-0.5 top-0 rounded bg-surface/85 px-1 text-[9px] font-bold text-fg-muted">
-                      {idx + 1}
+                    {/* Drag Handle */}
+                    <span
+                      title={cs ? "Přetáhni pro změnu pořadí" : "Drag to reorder"}
+                      className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-fg-subtle transition-colors group-hover:text-fg-muted active:cursor-grabbing"
+                    >
+                      <MdiIcon path={ICONS.drag} size={15} />
                     </span>
-                    {sym.kind === "image" && (sym.croppedDataUrl || sym.imageDataUrl) ? (
-                      <img
-                        src={sym.croppedDataUrl || sym.imageDataUrl}
-                        alt={sym.caption || sym.filename || ""}
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <span className="px-1 text-center text-[11px] font-bold text-fg truncate">
-                        {sym.caption || "Aa"}
-                      </span>
-                    )}
-                  </div>
 
-                  {/* Inline Caption Input */}
-                  <div className="min-w-0 flex-1">
-                    <input
-                      value={sym.caption}
-                      placeholder={
-                        sym.kind === "image"
-                          ? t("captionPlaceholder")
-                          : t("textSymbolPlaceholder")
-                      }
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => onUpdateCaption(sym.id, e.target.value)}
-                      className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[12.5px] font-medium text-fg outline-none placeholder:font-normal placeholder:text-fg-subtle hover:border-line hover:bg-surface/80 focus:border-primary focus:bg-surface"
-                    />
-                    <div className="flex items-center gap-1.5 px-1.5 text-[10.5px] text-fg-muted">
-                      <span>
-                        {sym.kind === "text"
-                          ? lang === "cs"
-                            ? "Text"
-                            : "Text"
-                          : sym.crop.shape === "circle"
-                            ? t("cropCircle")
-                            : sym.crop.shape === "square"
-                              ? "1:1"
-                              : t("cropFree")}
+                    {/* Thumbnail with hover zoom button */}
+                    <div
+                      className={`group/thumb relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden border border-line bg-surface-subtle ${
+                        sym.kind === "image" && sym.crop.shape === "circle" ? "rounded-full" : "rounded-lg"
+                      }`}
+                    >
+                      <span className="pointer-events-none absolute left-0.5 top-0 z-10 rounded bg-surface/85 px-1 text-[9px] font-bold text-fg-muted">
+                        {idx + 1}
                       </span>
-                      {isUnused && (
-                        <span className="text-warning">
-                          · {lang === "cs" ? "nad limit" : "extra"}
+                      {sym.kind === "image" && (sym.croppedDataUrl || sym.imageDataUrl) ? (
+                        <img
+                          src={sym.croppedDataUrl || sym.imageDataUrl}
+                          alt={sym.caption || sym.filename || ""}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <span className="truncate px-1 text-center text-[11px] font-bold text-fg">
+                          {sym.caption || "Aa"}
                         </span>
                       )}
-                    </div>
-                  </div>
 
-                  {/* Row Actions: Crop, Replace Image, Delete */}
-                  <div
-                    className="flex shrink-0 items-center gap-0.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {sym.kind === "image" && (
+                      {/* Hover Magnify Overlay */}
                       <button
                         type="button"
-                        onClick={() => onCropSymbol(sym.id)}
-                        title={t("cropImage")}
-                        aria-label={t("cropImage")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectSymbol(idx);
+                          onOpenSymbolLightbox(idx);
+                        }}
+                        title={cs ? "Zvětšit náhled a rychlý ořez" : "Enlarge preview & quick crop"}
+                        aria-label={cs ? "Zvětšit náhled" : "Enlarge preview"}
+                        className="absolute inset-0 z-20 flex items-center justify-center bg-slate-900/45 text-white opacity-0 transition-opacity group-hover/thumb:opacity-100 focus:opacity-100"
+                      >
+                        <MdiIcon path={ICONS.magnify} size={17} />
+                      </button>
+                    </div>
+
+                    {/* Inline Caption Input */}
+                    <div className="min-w-0 flex-1">
+                      <input
+                        value={sym.caption}
+                        placeholder={
+                          sym.kind === "image"
+                            ? t("captionPlaceholder")
+                            : t("textSymbolPlaceholder")
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onChange={(e) => onUpdateCaption(sym.id, e.target.value)}
+                        className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[12.5px] font-medium text-fg outline-none placeholder:font-normal placeholder:text-fg-subtle hover:border-line hover:bg-surface/80 focus:border-primary focus:bg-surface"
+                      />
+                      <div className="flex items-center gap-1.5 px-1.5 text-[10.5px] text-fg-muted">
+                        <span>
+                          {sym.kind === "text"
+                            ? "Text"
+                            : sym.crop.shape === "circle"
+                              ? t("cropCircle")
+                              : sym.crop.shape === "square"
+                                ? "1:1"
+                                : t("cropFree")}
+                        </span>
+                        {isUnused && (
+                          <span className="font-medium text-warning">
+                            · {cs ? "mimo hru" : "inactive"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row Actions: Activate (if over limit), Crop, Replace Image, Delete */}
+                    <div
+                      className="flex shrink-0 items-center gap-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                    >
+                      {isUnused && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onActivateSymbol(idx);
+                            onSelectSymbol(Math.max(0, requiredSymbols - 1));
+                          }}
+                          title={cs ? "Aktivovat do herní sady" : "Move into active deck"}
+                          aria-label={cs ? "Aktivovat" : "Activate"}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-primary transition-colors hover:bg-accent-surface"
+                        >
+                          <MdiIcon path={ICONS.activate} size={16} />
+                        </button>
+                      )}
+                      {sym.kind === "image" && (
+                        <button
+                          type="button"
+                          onClick={() => onCropSymbol(sym.id)}
+                          title={t("cropImage")}
+                          aria-label={t("cropImage")}
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface hover:text-primary hover:shadow-2xs"
+                        >
+                          <MdiIcon path={ICONS.crop} size={14} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onReplaceImage(sym.id)}
+                        title={t("replaceImage")}
+                        aria-label={t("replaceImage")}
                         className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface hover:text-primary hover:shadow-2xs"
                       >
-                        <MdiIcon path={ICONS.crop} size={14} />
+                        <MdiIcon path={ICONS.imageReplace} size={14} />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onReplaceImage(sym.id)}
-                      title={t("replaceImage")}
-                      aria-label={t("replaceImage")}
-                      className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface hover:text-primary hover:shadow-2xs"
-                    >
-                      <MdiIcon path={ICONS.imageReplace} size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSymbol(sym.id)}
-                      title={t("deleteSymbol")}
-                      aria-label={t("deleteSymbol")}
-                      className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-danger-tint hover:text-danger"
-                    >
-                      <MdiIcon path={ICONS.delete} size={14} />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSymbol(sym.id)}
+                        title={t("deleteSymbol")}
+                        aria-label={t("deleteSymbol")}
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-danger-tint hover:text-danger"
+                      >
+                        <MdiIcon path={ICONS.delete} size={14} />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -282,7 +398,7 @@ export function LeftSidebar({
               >
                 <span className="flex items-center gap-1.5 font-medium">
                   <MdiIcon path={ICONS.plus} size={15} />
-                  {lang === "cs"
+                  {cs
                     ? `Zbývá doplnit ${requiredSymbols - symbols.length} symbolů`
                     : `${requiredSymbols - symbols.length} symbols remaining`}
                 </span>
@@ -290,14 +406,6 @@ export function LeftSidebar({
                   #{symbols.length + 1}–#{requiredSymbols}
                 </span>
               </div>
-            )}
-
-            {extraCount > 0 && (
-              <p className="px-2 py-1 text-[11px] text-warning">
-                {lang === "cs"
-                  ? `${extraCount} symbolů navíc se do aktuální varianty (${requiredSymbols}) nepoužije.`
-                  : `${extraCount} extra symbols are unused in the current ${requiredSymbols}-symbol deck.`}
-              </p>
             )}
           </>
         ) : (

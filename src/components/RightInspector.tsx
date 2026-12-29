@@ -30,7 +30,9 @@ export interface RightInspectorProps {
   onUpdateCaption: (patch: Partial<DobbleSettings["caption"]>, recordHistory?: boolean) => void;
   onUpdateBackside: (patch: Partial<DobbleSettings["backside"]>, recordHistory?: boolean) => void;
   onUploadBacksideImage: () => void;
+  onCropBacksideImage: () => void;
   onRemoveBacksideImage: () => void;
+  onResetBacksideImage: () => void;
 }
 
 function Section({
@@ -108,7 +110,9 @@ export function RightInspector({
   onUpdateCaption,
   onUpdateBackside,
   onUploadBacksideImage,
+  onCropBacksideImage,
   onRemoveBacksideImage,
+  onResetBacksideImage,
 }: RightInspectorProps) {
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
   const ovKey = selectedSlot !== null ? `${selectedCardIndex}-${selectedSlot}` : null;
@@ -382,7 +386,7 @@ export function RightInspector({
           label={t("motifScale")}
           valueLabel={`${settings.backside.motifScale} %`}
           min={15}
-          max={120}
+          max={150}
           value={settings.backside.motifScale}
           onChange={(v) => onUpdateBackside({ motifScale: v }, false)}
         />
@@ -438,12 +442,12 @@ export function RightInspector({
         )}
 
         {(settings.backside.mode === "image" || settings.backside.mode === "both") && (
-          <div className="space-y-1.5">
+          <div className="space-y-2.5 rounded-2xl border border-line-subtle bg-surface-subtle p-2.5">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={onUploadBacksideImage}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-subtle py-1.5 text-xs font-medium text-fg-body hover:border-primary hover:bg-accent-tint hover:text-primary"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface py-1.5 text-xs font-medium text-fg-body hover:border-primary hover:bg-accent-tint hover:text-primary"
               >
                 <MdiIcon path={ICONS.imageAdd} size={15} />
                 <span>
@@ -455,40 +459,222 @@ export function RightInspector({
                 </span>
               </button>
               {settings.backside.imageDataUrl && (
-                <button
-                  type="button"
-                  onClick={onRemoveBacksideImage}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-fg-muted hover:bg-danger-tint hover:text-danger"
-                  title="Remove backside image"
-                >
-                  <MdiIcon path={ICONS.delete} size={15} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onCropBacksideImage}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-fg-secondary hover:border-primary hover:bg-accent-tint hover:text-primary"
+                    title={lang === "cs" ? "Ořezat obrázek zadní strany" : "Crop backside image"}
+                  >
+                    <MdiIcon path={ICONS.crop} size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRemoveBacksideImage}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-surface text-fg-muted hover:bg-danger-tint hover:text-danger"
+                    title={lang === "cs" ? "Odebrat obrázek" : "Remove backside image"}
+                  >
+                    <MdiIcon path={ICONS.delete} size={15} />
+                  </button>
+                </>
               )}
             </div>
-            {settings.backside.mode === "image" && (
-              <div className="inline-flex w-full rounded-lg bg-surface-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateBackside({ imageFit: "contain" })}
-                  className={`flex-1 rounded-md py-1 text-[11px] font-medium ${
-                    settings.backside.imageFit === "contain"
-                      ? "bg-surface text-primary shadow-2xs"
-                      : "text-fg-secondary"
-                  }`}
-                >
-                  Contain
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateBackside({ imageFit: "cover" })}
-                  className={`flex-1 rounded-md py-1 text-[11px] font-medium ${
-                    settings.backside.imageFit === "cover"
-                      ? "bg-surface text-primary shadow-2xs"
-                      : "text-fg-secondary"
-                  }`}
-                >
-                  Cover (celá karta)
-                </button>
+
+            {settings.backside.imageDataUrl && (
+              <div className="space-y-2.5 pt-0.5">
+                {/* Fit mode: Contain vs Cover (to bleed) */}
+                <div className="inline-flex w-full rounded-lg bg-surface-muted p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateBackside({ imageFit: "contain" })}
+                    className={`flex-1 rounded-md py-1 text-[11px] font-medium ${
+                      settings.backside.imageFit === "contain"
+                        ? "bg-surface text-primary shadow-2xs"
+                        : "text-fg-secondary"
+                    }`}
+                  >
+                    {lang === "cs" ? "Contain (1:1 uvnitř)" : "Contain (inside)"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateBackside({ imageFit: "cover" })}
+                    className={`flex-1 rounded-md py-1 text-[11px] font-medium ${
+                      settings.backside.imageFit === "cover"
+                        ? "bg-surface text-primary shadow-2xs"
+                        : "text-fg-secondary"
+                    }`}
+                  >
+                    {lang === "cs" ? "Cover (až do bleedu)" : "Cover (full bleed)"}
+                  </button>
+                </div>
+
+                {/* Position X / Y */}
+                <div className="grid grid-cols-2 gap-2">
+                  <SliderRow
+                    label={lang === "cs" ? "Posun X" : "Shift X"}
+                    valueLabel={`${settings.backside.imageOffsetX ?? 0}%`}
+                    min={-60}
+                    max={60}
+                    value={settings.backside.imageOffsetX ?? 0}
+                    onChange={(v) => onUpdateBackside({ imageOffsetX: v }, false)}
+                  />
+                  <SliderRow
+                    label={lang === "cs" ? "Posun Y" : "Shift Y"}
+                    valueLabel={`${settings.backside.imageOffsetY ?? 0}%`}
+                    min={-60}
+                    max={60}
+                    value={settings.backside.imageOffsetY ?? 0}
+                    onChange={(v) => onUpdateBackside({ imageOffsetY: v }, false)}
+                  />
+                </div>
+
+                {/* Rotation & Corner Rounding */}
+                <SliderRow
+                  label={lang === "cs" ? "Natočení obrázku" : "Image rotation"}
+                  valueLabel={`${settings.backside.imageRotation ?? 0}°`}
+                  min={-180}
+                  max={180}
+                  value={settings.backside.imageRotation ?? 0}
+                  onChange={(v) => onUpdateBackside({ imageRotation: v }, false)}
+                />
+
+                {settings.backside.imageFit !== "cover" && (
+                  <SliderRow
+                    label={lang === "cs" ? "Zaoblení rohů (0=1:1, 100=kruh)" : "Corner radius (0–100%)"}
+                    valueLabel={`${settings.backside.imageRadius ?? 0}%`}
+                    min={0}
+                    max={100}
+                    value={settings.backside.imageRadius ?? 0}
+                    onChange={(v) => onUpdateBackside({ imageRadius: v }, false)}
+                  />
+                )}
+
+                <SliderRow
+                  label={lang === "cs" ? "Průhlednost obrázku" : "Image opacity"}
+                  valueLabel={`${settings.backside.imageOpacity ?? 100}%`}
+                  min={10}
+                  max={100}
+                  value={settings.backside.imageOpacity ?? 100}
+                  onChange={(v) => onUpdateBackside({ imageOpacity: v }, false)}
+                />
+
+                {/* Flip H / V + Reset Center */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateBackside({ imageFlipH: !settings.backside.imageFlipH })}
+                    className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border py-1 text-[11px] font-medium ${
+                      settings.backside.imageFlipH
+                        ? "border-accent-selected bg-accent-surface text-primary"
+                        : "border-line bg-surface text-fg-secondary hover:text-fg"
+                    }`}
+                    title={lang === "cs" ? "Zrcadlit vodorovně" : "Flip horizontally"}
+                  >
+                    <MdiIcon path={ICONS.flip} size={14} />
+                    <span>H</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateBackside({ imageFlipV: !settings.backside.imageFlipV })}
+                    className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border py-1 text-[11px] font-medium ${
+                      settings.backside.imageFlipV
+                        ? "border-accent-selected bg-accent-surface text-primary"
+                        : "border-line bg-surface text-fg-secondary hover:text-fg"
+                    }`}
+                    title={lang === "cs" ? "Zrcadlit svisle" : "Flip vertically"}
+                  >
+                    <MdiIcon path={ICONS.flipV} size={14} />
+                    <span>V</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetBacksideImage}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-fg-secondary hover:border-line-strong hover:text-primary"
+                    title={lang === "cs" ? "Vycentrovat a resetovat obrázek" : "Center & reset image"}
+                  >
+                    <MdiIcon path={ICONS.restore} size={14} />
+                    <span>{lang === "cs" ? "Vycentrovat" : "Reset"}</span>
+                  </button>
+                </div>
+
+                {/* Optional Frame around 1:1 image */}
+                {settings.backside.imageFit !== "cover" && (
+                  <div className="space-y-1.5 border-t border-line-subtle pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-fg-body">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(settings.backside.imageFrameEnabled)}
+                          onChange={(e) =>
+                            onUpdateBackside({ imageFrameEnabled: e.target.checked })
+                          }
+                          className="accent-primary"
+                        />
+                        <span>{lang === "cs" ? "Rámeček obrázku" : "Image frame"}</span>
+                      </label>
+                      {settings.backside.imageFrameEnabled && (
+                        <input
+                          type="color"
+                          value={settings.backside.imageFrameColor || "#2563eb"}
+                          onChange={(e) =>
+                            onUpdateBackside({ imageFrameColor: e.target.value }, false)
+                          }
+                          className="h-5 w-6 cursor-pointer rounded border border-line"
+                        />
+                      )}
+                    </div>
+                    {settings.backside.imageFrameEnabled && (
+                      <SliderRow
+                        label={lang === "cs" ? "Tloušťka rámečku" : "Frame width"}
+                        valueLabel={`${settings.backside.imageFrameWidth ?? 3} px`}
+                        min={1}
+                        max={10}
+                        value={settings.backside.imageFrameWidth ?? 3}
+                        onChange={(v) => onUpdateBackside({ imageFrameWidth: v }, false)}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Text placement & pill when mode === "both" */}
+                {settings.backside.mode === "both" && (
+                  <div className="space-y-1.5 border-t border-line-subtle pt-2">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-fg-muted">
+                      <span>{lang === "cs" ? "Poloha textu" : "Text position"}</span>
+                      <label className="flex items-center gap-1 text-fg-body">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(settings.backside.textPill)}
+                          onChange={(e) => onUpdateBackside({ textPill: e.target.checked })}
+                          className="accent-primary"
+                        />
+                        <span>{lang === "cs" ? "Podklad" : "Pill"}</span>
+                      </label>
+                    </div>
+                    <div className="inline-flex w-full rounded-lg bg-surface-muted p-0.5">
+                      {(
+                        [
+                          ["below", lang === "cs" ? "Pod" : "Below"],
+                          ["center", lang === "cs" ? "Přes střed" : "Center"],
+                          ["above", lang === "cs" ? "Nad" : "Above"],
+                        ] as const
+                      ).map(([pos, lbl]) => (
+                        <button
+                          key={pos}
+                          type="button"
+                          onClick={() => onUpdateBackside({ textPosition: pos })}
+                          className={`flex-1 rounded-md py-1 text-[11px] font-medium ${
+                            (settings.backside.textPosition || "below") === pos
+                              ? "bg-surface text-primary shadow-2xs"
+                              : "text-fg-secondary"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

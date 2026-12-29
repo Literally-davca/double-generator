@@ -63,6 +63,8 @@ export interface SlotOverride {
   rotOffset: number;
 }
 
+export type BackTextPosition = "below" | "above" | "center";
+
 export interface BacksideSettings {
   enabled: boolean;
   mode: BackMode;
@@ -70,13 +72,29 @@ export interface BacksideSettings {
   croppedImageDataUrl: string | null;
   imageCrop: CropConfig;
   imageFit: "contain" | "cover";
+  /** Fine X/Y shift of backside image inside the card (-60..60 % of front radius) */
+  imageOffsetX: number;
+  imageOffsetY: number;
+  /** Image rotation in degrees (-180..180) */
+  imageRotation: number;
+  /** Corner rounding of the backside image (0 = sharp 1:1 square, 100 = circle) */
+  imageRadius: number;
+  /** Image opacity (10..100 %) */
+  imageOpacity: number;
+  imageFlipH: boolean;
+  imageFlipV: boolean;
+  imageFrameEnabled: boolean;
+  imageFrameColor: string;
+  imageFrameWidth: number;
   text: string;
   textColor: string;
+  textPosition: BackTextPosition;
+  textPill: boolean;
   fontFamily: string;
   bgColor: string;
   pattern: BackPattern;
   patternColor: string;
-  /** Size of the motif inside the card (10..120 %) */
+  /** Size of the motif inside the card (10..150 %) */
   motifScale: number;
   /** Physical size delta / bleed of the entire back card in mm (-5..+10 mm) */
   bleedMm: number;

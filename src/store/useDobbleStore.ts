@@ -61,10 +61,22 @@ export function createDefaultSettings(): DobbleSettings {
       mode: "text",
       imageDataUrl: null,
       croppedImageDataUrl: null,
-      imageCrop: { ...DEFAULT_CROP, shape: "circle" },
+      imageCrop: { ...DEFAULT_CROP, shape: "square" },
       imageFit: "contain",
+      imageOffsetX: 0,
+      imageOffsetY: 0,
+      imageRotation: 0,
+      imageRadius: 0,
+      imageOpacity: 100,
+      imageFlipH: false,
+      imageFlipV: false,
+      imageFrameEnabled: false,
+      imageFrameColor: "#2563eb",
+      imageFrameWidth: 3,
       text: "DOBBLE",
       textColor: "#1d4ed8",
+      textPosition: "below",
+      textPill: false,
       fontFamily: "Inter, sans-serif",
       bgColor: "#eaf1fb",
       pattern: "dots",
@@ -429,6 +441,37 @@ export function useDobbleStore(lang: Language, persistEnabled = true) {
     [commit],
   );
 
+  const reorderSymbols = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+      commit((p) => {
+        if (fromIndex >= p.symbols.length || toIndex >= p.symbols.length) return p;
+        const next = [...p.symbols];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        return { ...p, symbols: next };
+      });
+    },
+    [commit],
+  );
+
+  const activateOverLimitSymbol = useCallback(
+    (fromIndex: number) => {
+      commit((p) => {
+        const limit = getVariantInfo(p.settings.symbolsPerCard).totalSymbols;
+        if (fromIndex < limit || fromIndex >= p.symbols.length) return p;
+        const next = [...p.symbols];
+        const [moved] = next.splice(fromIndex, 1);
+        // Place right into the last active slot so it immediately enters the deck
+        // and shifts the previous last active item cleanly into the over-limit tray
+        const target = Math.max(0, limit - 1);
+        next.splice(target, 0, moved);
+        return { ...p, symbols: next };
+      });
+    },
+    [commit],
+  );
+
   const fillCaptionsFromFilenames = useCallback(() => {
     commit((p) => ({
       ...p,
@@ -518,17 +561,54 @@ export function useDobbleStore(lang: Language, persistEnabled = true) {
     async (file: File) => {
       if (!file.type.startsWith("image/")) return;
       const { dataUrl, aspectRatio } = await normalizeUploadedImage(file);
-      const crop: CropConfig = { ...DEFAULT_CROP, shape: "circle", aspectRatio };
-      const croppedImageDataUrl = await bakeCroppedImage(dataUrl, crop);
+      const isSquare = Math.abs(aspectRatio - 1) < 0.08;
+      const crop: CropConfig = {
+        ...DEFAULT_CROP,
+        shape: isSquare ? "square" : "free",
+        aspectRatio,
+      };
+      const croppedImageDataUrl = await bakeCroppedImage(dataUrl, crop, 900);
       updateBacksideSettings({
         imageDataUrl: dataUrl,
         croppedImageDataUrl,
         imageCrop: crop,
+        imageOffsetX: 0,
+        imageOffsetY: 0,
+        imageRotation: 0,
+        imageFlipH: false,
+        imageFlipV: false,
         mode: project.settings.backside.mode === "text" ? "both" : project.settings.backside.mode,
       });
     },
     [project.settings.backside.mode, updateBacksideSettings],
   );
+
+  const updateBacksideImageCrop = useCallback(
+    async (crop: CropConfig) => {
+      const src = project.settings.backside.imageDataUrl;
+      if (!src) return;
+      const croppedImageDataUrl = await bakeCroppedImage(src, crop, 900);
+      updateBacksideSettings({
+        imageCrop: crop,
+        croppedImageDataUrl,
+      });
+    },
+    [project.settings.backside.imageDataUrl, updateBacksideSettings],
+  );
+
+  const resetBacksideImageTransform = useCallback(() => {
+    updateBacksideSettings({
+      imageOffsetX: 0,
+      imageOffsetY: 0,
+      imageRotation: 0,
+      imageRadius: 0,
+      imageOpacity: 100,
+      imageFlipH: false,
+      imageFlipV: false,
+      imageFrameEnabled: false,
+      motifScale: 75,
+    });
+  }, [updateBacksideSettings]);
 
   return {
     project,
@@ -551,6 +631,8 @@ export function useDobbleStore(lang: Language, persistEnabled = true) {
     updateSymbolCrop,
     applyCropShapeToAll,
     deleteSymbol,
+    reorderSymbols,
+    activateOverLimitSymbol,
     fillCaptionsFromFilenames,
     clearImageCaptions,
     setSlotOverride,
@@ -561,5 +643,7 @@ export function useDobbleStore(lang: Language, persistEnabled = true) {
     createEmptyProject,
     replaceEntireProject,
     uploadBacksideImage,
+    updateBacksideImageCrop,
+    resetBacksideImageTransform,
   };
 }

@@ -31,6 +31,7 @@ export interface CardCanvasProps {
     override: SlotOverride,
     recordHistory?: boolean,
   ) => void;
+  onUpdateBackside: (patch: Partial<DobbleSettings["backside"]>, recordHistory?: boolean) => void;
 }
 
 export function CardCanvas({
@@ -47,6 +48,7 @@ export function CardCanvas({
   onSelectCard,
   onSelectSlot,
   onUpdateSlotOverride,
+  onUpdateBackside,
 }: CardCanvasProps) {
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
   const geom = computeSheetGeometry(settings.print);
@@ -117,6 +119,45 @@ export function CardCanvas({
         );
       }
       dragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handlePointerDownBackImage = (e: React.PointerEvent<SVGGElement>) => {
+    e.stopPropagation();
+    const svgEl = e.currentTarget.ownerSVGElement;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    // ViewBox is 1200x1200, frontR = 475 -> 1% offset = 4.75 viewBox units
+    const viewBoxPerPx = 1200 / Math.max(1, rect.width);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = settings.backside.imageOffsetX ?? 0;
+    const origY = settings.backside.imageOffsetY ?? 0;
+    let moved = false;
+
+    const computeNext = (clientX: number, clientY: number) => {
+      const dxPct = Math.round(((clientX - startX) * viewBoxPerPx) / 4.75);
+      const dyPct = Math.round(((clientY - startY) * viewBoxPerPx) / 4.75);
+      return {
+        imageOffsetX: Math.max(-60, Math.min(60, origX + dxPct)),
+        imageOffsetY: Math.max(-60, Math.min(60, origY + dyPct)),
+      };
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      moved = true;
+      onUpdateBackside(computeNext(ev.clientX, ev.clientY), false);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (moved) {
+        onUpdateBackside(computeNext(ev.clientX, ev.clientY), true);
+      }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
@@ -197,11 +238,16 @@ export function CardCanvas({
                 {settings.backside.bleedMm} mm
               </span>
             </div>
-            <div className="drop-shadow-[0_12px_28px_rgba(15,23,42,0.10)]">
+            <div
+              className="drop-shadow-[0_12px_28px_rgba(15,23,42,0.10)]"
+              onClick={(e) => e.stopPropagation()}
+            >
               <BackCardSvg
                 settings={settings}
                 sizePx={backSizePx}
                 cardSizeMm={geom.cardSizeMm}
+                interactiveImage
+                onPointerDownBackImage={handlePointerDownBackImage}
               />
             </div>
           </div>
