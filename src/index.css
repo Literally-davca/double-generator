@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+/* =========================================================================
+   Open Workspace Light-Only Design System Tokens
+   Mirrors open-workspace/src/design-system/tokens/theme.css & globals.css
+   ========================================================================= */
+:root {
+  --ep-hue: 252;
+  --background: oklch(0.968 0.008 var(--ep-hue));
+  --foreground: oklch(0.20 0.016 var(--ep-hue));
+  --card: oklch(0.996 0.002 var(--ep-hue));
+  --muted: oklch(0.945 0.011 var(--ep-hue));
+  --border: oklch(0.20 0.016 var(--ep-hue) / 0.12);
+
+  --ds-canvas-hover: #f2f6fc;
+  --ds-accent-surface: #eaf1fb;
+  --ds-toolbar-bg: #edf2fa;
+  --ds-primary: #2563eb;
+  --ds-primary-hover: #1d4ed8;
+
+  --ep-radius-canvas: 16px;
+  --ep-radius-card: 10px;
+  --ep-radius-ctl: 6px;
+  --ep-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ep-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+@theme inline {
+  --color-canvas: var(--background);
+  --color-canvas-hover: var(--ds-canvas-hover);
+  --color-accent-surface: var(--ds-accent-surface);
+  --color-toolbar: var(--ds-toolbar-bg);
+  --color-surface: #ffffff;
+  --color-surface-subtle: #fafafa;
+  --color-surface-muted: #f5f5f5;
+  --color-surface-strong: #e5e5e5;
+
+  --color-fg: #171717;
+  --color-fg-body: #404040;
+  --color-fg-secondary: #525252;
+  --color-fg-muted: #6b7280;
+  --color-fg-subtle: #9ca3af;
+  --color-on-fill: #ffffff;
+
+  --color-line: #e5e7eb;
+  --color-line-subtle: #f3f4f6;
+  --color-line-strong: #d1d5db;
+
+  --color-primary: var(--ds-primary);
+  --color-primary-hover: var(--ds-primary-hover);
+  --color-accent: #2563eb;
+  --color-accent-strong: #1d4ed8;
+  --color-accent-tint: #eff6ff;
+  --color-accent-selected: #dbeafe;
+  --color-focus: #2563eb;
+
+  --color-danger: #dc2626;
+  --color-danger-strong: #b91c1c;
+  --color-danger-tint: #fef2f2;
+  --color-danger-line: #fee2e2;
+
+  --color-warning: #b45309;
+  --color-warning-tint: #fffbeb;
+  --color-warning-line: #fef3c7;
+
+  --color-success: #15803d;
+  --color-success-accent: #16a34a;
+  --color-success-tint: #f0fdf4;
+  --color-success-line: #dcfce7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* Custom sleek light scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9ca3af;
+}
+
+input[type="range"] {
+  accent-color: var(--ds-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Checkerboard transparency grid for cropper */
+.crop-checkerboard {
+  background-image: repeating-conic-gradient(#eef2f6 0% 25%, #ffffff 0% 50%);
+  background-size: 16px 16px;
+}
+
+/* Direct Print CSS (@media print) */
+@media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .ep-no-print {
+    display: none !important;
+  }
+  .ep-print-only {
+    display: block !important;
+  }
+  .ep-print-page {
+    page-break-after: always;
+    break-after: page;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  .ep-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

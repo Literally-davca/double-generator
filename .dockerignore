@@ -1,0 +1,6 @@
+node_modules
+dist
+cmd/server/web
+*.exe
+.git
+.github

@@ -1,0 +1,132 @@
+import {
+  mdiAlertCircleOutline,
+  mdiAutoFix,
+  mdiBorderAllVariant,
+  mdiCardsOutline,
+  mdiCheck,
+  mdiCheckCircleOutline,
+  mdiChevronDown,
+  mdiChevronLeft,
+  mdiChevronRight,
+  mdiChevronUp,
+  mdiCircleOutline,
+  mdiClose,
+  mdiCloudCheckOutline,
+  mdiCloudUploadOutline,
+  mdiContentCut,
+  mdiContentSaveOutline,
+  mdiCrop,
+  mdiCropFree,
+  mdiCropSquare,
+  mdiDeleteOutline,
+  mdiDownload,
+  mdiFileDocumentMultipleOutline,
+  mdiFileImageOutline,
+  mdiFilePdfBox,
+  mdiFlipHorizontal,
+  mdiFolderOpenOutline,
+  mdiFormatColorFill,
+  mdiFormatColorText,
+  mdiFormatText,
+  mdiGrid,
+  mdiImageEditOutline,
+  mdiImagePlusOutline,
+  mdiImageSyncOutline,
+  mdiLayersOutline,
+  mdiMagnifyMinusOutline,
+  mdiMagnifyPlusOutline,
+  mdiPlayOutline,
+  mdiPlus,
+  mdiPrinterOutline,
+  mdiRedoVariant,
+  mdiRefresh,
+  mdiRestore,
+  mdiRotateRight,
+  mdiRoundedCorner,
+  mdiShapeOutline,
+  mdiShuffleVariant,
+  mdiSquareOutline,
+  mdiTuneVariant,
+  mdiUndoVariant,
+  mdiUpload,
+  mdiViewGridOutline,
+  mdiZipBoxOutline,
+} from "@mdi/js";
+
+export function MdiIcon({
+  path,
+  size = 18,
+  className = "",
+}: {
+  path: string;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+export const ICONS = {
+  alert: mdiAlertCircleOutline,
+  autoFix: mdiAutoFix,
+  border: mdiBorderAllVariant,
+  cards: mdiCardsOutline,
+  check: mdiCheck,
+  checkCircle: mdiCheckCircleOutline,
+  chevronDown: mdiChevronDown,
+  chevronLeft: mdiChevronLeft,
+  chevronRight: mdiChevronRight,
+  chevronUp: mdiChevronUp,
+  circle: mdiCircleOutline,
+  close: mdiClose,
+  cloudSaved: mdiCloudCheckOutline,
+  cloudSaving: mdiCloudUploadOutline,
+  cut: mdiContentCut,
+  save: mdiContentSaveOutline,
+  crop: mdiCrop,
+  cropFree: mdiCropFree,
+  cropSquare: mdiCropSquare,
+  delete: mdiDeleteOutline,
+  download: mdiDownload,
+  sheets: mdiFileDocumentMultipleOutline,
+  image: mdiFileImageOutline,
+  pdf: mdiFilePdfBox,
+  flip: mdiFlipHorizontal,
+  open: mdiFolderOpenOutline,
+  fill: mdiFormatColorFill,
+  textColor: mdiFormatColorText,
+  text: mdiFormatText,
+  grid: mdiGrid,
+  imageEdit: mdiImageEditOutline,
+  imageAdd: mdiImagePlusOutline,
+  imageReplace: mdiImageSyncOutline,
+  layers: mdiLayersOutline,
+  zoomOut: mdiMagnifyMinusOutline,
+  zoomIn: mdiMagnifyPlusOutline,
+  play: mdiPlayOutline,
+  plus: mdiPlus,
+  print: mdiPrinterOutline,
+  redo: mdiRedoVariant,
+  refresh: mdiRefresh,
+  restore: mdiRestore,
+  rotate: mdiRotateRight,
+  rounded: mdiRoundedCorner,
+  shape: mdiShapeOutline,
+  shuffle: mdiShuffleVariant,
+  square: mdiSquareOutline,
+  tune: mdiTuneVariant,
+  undo: mdiUndoVariant,
+  upload: mdiUpload,
+  viewGrid: mdiViewGridOutline,
+  zip: mdiZipBoxOutline,
+} as const;
