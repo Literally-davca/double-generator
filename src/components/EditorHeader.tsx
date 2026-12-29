@@ -13,6 +13,8 @@ export interface EditorHeaderProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  onOpenHomeHub: () => void;
+  onNewProjectWizard: () => void;
   onNewEmpty: () => void;
   onLoadSample: () => void;
   onOpenProject: () => void;
@@ -48,6 +50,8 @@ export function EditorHeader({
   canRedo,
   onUndo,
   onRedo,
+  onOpenHomeHub,
+  onNewProjectWizard,
   onNewEmpty,
   onLoadSample,
   onOpenProject,
@@ -88,8 +92,19 @@ export function EditorHeader({
       id: "file",
       label: t("menuFile"),
       items: [
+        {
+          label: lang === "cs" ? "Nový projekt s průvodcem..." : "New project wizard...",
+          icon: ICONS.autoFix,
+          onClick: onNewProjectWizard,
+        },
         { label: t("newProject"), icon: ICONS.plus, onClick: onNewEmpty },
-        { label: t("loadSample"), icon: ICONS.autoFix, onClick: onLoadSample },
+        { label: t("loadSample"), icon: ICONS.cards, onClick: onLoadSample },
+        {
+          label: lang === "cs" ? "Úvodní rozcestník" : "Welcome screen",
+          icon: ICONS.layers,
+          onClick: onOpenHomeHub,
+          dividerBefore: true,
+        },
         { label: t("openProject"), icon: ICONS.open, onClick: onOpenProject, dividerBefore: true },
         { label: t("saveProject"), icon: ICONS.save, shortcut: "Ctrl+S", onClick: onSaveProject },
         { label: t("exportPreset"), icon: ICONS.download, onClick: onExportPreset, dividerBefore: true },
@@ -144,16 +159,19 @@ export function EditorHeader({
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         {/* Left: App Icon + Title + Menu Bar */}
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <div
-            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-gradient-to-br from-blue-600 to-blue-500 text-white shadow-sm"
-            title={t("appTitle")}
+          <button
+            type="button"
+            onClick={onOpenHomeHub}
+            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-gradient-to-br from-blue-600 to-blue-500 text-white shadow-sm transition-transform hover:scale-[1.03] active:scale-95"
+            title={lang === "cs" ? "Úvodní obrazovka" : "Welcome screen"}
+            aria-label={lang === "cs" ? "Úvodní obrazovka" : "Welcome screen"}
           >
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
               <circle cx="9.5" cy="12" r="6.3" />
               <circle cx="15.5" cy="12" r="6.3" opacity="0.72" />
               <circle cx="12.5" cy="12" r="1.7" fill="currentColor" stroke="none" />
             </svg>
-          </div>
+          </button>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">

@@ -22,11 +22,14 @@ import { CropModal } from "./components/CropModal";
 import { ExportModal } from "./components/ExportModal";
 import { PrintDialog } from "./components/PrintDialog";
 import { StatusBar } from "./components/StatusBar";
+import { OnboardingFlow } from "./components/OnboardingFlow";
 import { ICONS, MdiIcon } from "./components/icons";
 
 export default function App() {
   const [lang, setLang] = useState<Language>("cs");
-  const store = useDobbleStore(lang);
+  const [screen, setScreen] = useState<"hub" | "wizard" | "editor">("hub");
+  const [wizardInstanceKey, setWizardInstanceKey] = useState(0);
+  const store = useDobbleStore(lang, screen === "editor");
   const { project } = store;
 
   const [ribbonMode, setRibbonMode] = useState<RibbonMode>("ribbon");
@@ -82,6 +85,7 @@ export default function App() {
 
   // Global keyboard shortcuts (Undo/Redo, Save, Print, Ribbon toggle, Paste image)
   useEffect(() => {
+    if (screen !== "editor") return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput =
@@ -135,7 +139,7 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("paste", onPaste);
     };
-  }, [lang, project, showToast, store]);
+  }, [lang, project, screen, showToast, store]);
 
   const triggerReplaceImage = (symbolId: string) => {
     setReplaceTargetId(symbolId);
@@ -220,6 +224,7 @@ export default function App() {
                 setSelectedCardIndex(0);
                 setSelectedSymbolIndex(0);
                 setSelectedSlot(null);
+                setScreen("editor");
                 showToast(lang === "cs" ? "Projekt načten" : "Project loaded");
               })
               .catch(() =>
@@ -255,18 +260,62 @@ export default function App() {
         }}
       />
 
-      {/* OW Header + Ribbon */}
-      <EditorHeader
-        lang={lang}
-        onLangChange={setLang}
-        title={project.title}
-        onTitleChange={store.setTitle}
-        saveState={store.saveState}
-        canUndo={store.canUndo}
-        canRedo={store.canRedo}
-        onUndo={() => store.undo()}
-        onRedo={() => store.redo()}
-        onNewEmpty={() => {
+      {/* Welcome Hub / 4-Step Onboarding Wizard */}
+      {screen !== "editor" ? (
+        <OnboardingFlow
+          key={wizardInstanceKey}
+          lang={lang}
+          onLangChange={setLang}
+          mode={screen}
+          onModeChange={(nextMode) => setScreen(nextMode)}
+          hasSavedProject={store.hasSavedProject}
+          savedProject={project}
+          onContinueSaved={() => setScreen("editor")}
+          onOpenProjectFile={() => openProjectInputRef.current?.click()}
+          onLoadSampleIntoEditor={() => {
+            store.loadSampleDeck(lang);
+            setSelectedCardIndex(0);
+            setSelectedSymbolIndex(0);
+            setSelectedSlot(null);
+            setScreen("editor");
+            showToast(lang === "cs" ? "Ukázková sada načtena" : "Sample deck loaded");
+          }}
+          onSkipToEmptyEditor={() => {
+            store.createEmptyProject(lang);
+            setSelectedCardIndex(0);
+            setSelectedSymbolIndex(0);
+            setSelectedSlot(null);
+            setScreen("editor");
+          }}
+          onCompleteWizard={(draft) => {
+            store.replaceEntireProject(draft);
+            setSelectedCardIndex(0);
+            setSelectedSymbolIndex(0);
+            setSelectedSlot(null);
+            setScreen("editor");
+            showToast(lang === "cs" ? "Nový projekt připraven v editoru" : "New project ready in editor");
+          }}
+          onToast={showToast}
+        />
+      ) : (
+        <>
+          {/* OW Header + Ribbon */}
+          <EditorHeader
+            lang={lang}
+            onLangChange={setLang}
+            title={project.title}
+            onTitleChange={store.setTitle}
+            saveState={store.saveState}
+            canUndo={store.canUndo}
+            canRedo={store.canRedo}
+            onUndo={() => store.undo()}
+            onRedo={() => store.redo()}
+            onOpenHomeHub={() => setScreen("hub")}
+            onNewProjectWizard={() => {
+              setWizardInstanceKey((k) => k + 1);
+              setScreen("wizard");
+            }}
+            onNewEmpty={() => {
           store.createEmptyProject(lang);
           setSelectedCardIndex(0);
           setSelectedSlot(null);
@@ -555,6 +604,8 @@ export default function App() {
         zoom={zoom}
         onZoomChange={setZoom}
       />
+        </>
+      )}
 
       {/* Modals */}
       <CropModal

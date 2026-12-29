@@ -108,9 +108,10 @@ export function createInitialProject(lang: Language = "cs"): DobbleProject {
 
 const MAX_HISTORY = 35;
 
-export function useDobbleStore(lang: Language) {
+export function useDobbleStore(lang: Language, persistEnabled = true) {
   const [project, setProjectRaw] = useState<DobbleProject>(() => createInitialProject(lang));
   const [hydrated, setHydrated] = useState(false);
+  const [hasSavedProject, setHasSavedProject] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const pastRef = useRef<DobbleProject[]>([]);
   const futureRef = useRef<DobbleProject[]>([]);
@@ -147,6 +148,7 @@ export function useDobbleStore(lang: Language) {
           settings: mergedSettings,
           overrides: loaded.overrides || {},
         });
+        setHasSavedProject(true);
       }
       setHydrated(true);
     });
@@ -155,15 +157,18 @@ export function useDobbleStore(lang: Language) {
     };
   }, []);
 
-  // Debounced auto-save to IndexedDB
+  // Debounced auto-save to IndexedDB (only once user enters/commits a project)
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !persistEnabled) return;
     setSaveState("saving");
     const timer = window.setTimeout(() => {
-      void saveActiveProjectToIdb(project).finally(() => setSaveState("saved"));
+      void saveActiveProjectToIdb(project).finally(() => {
+        setSaveState("saved");
+        setHasSavedProject(true);
+      });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [project, hydrated]);
+  }, [project, hydrated, persistEnabled]);
 
   const commit = useCallback(
     (updater: (prev: DobbleProject) => DobbleProject, recordHistory = true) => {
@@ -528,6 +533,7 @@ export function useDobbleStore(lang: Language) {
   return {
     project,
     hydrated,
+    hasSavedProject,
     saveState,
     canUndo: pastRef.current.length > 0,
     canRedo: futureRef.current.length > 0,
