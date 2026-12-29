@@ -1,6 +1,7 @@
 node_modules/
 dist/
-cmd/server/web/
+desktop/target/
 *.exe
+*.tsbuildinfo
 .DS_Store
 Thumbs.db

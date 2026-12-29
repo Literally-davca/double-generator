@@ -1,8 +1,8 @@
 # Double Generator
 
-Moderní, 100% lokální webový editor pro tvorbu vlastních postřehových karetních her typu **Dobble (Spot It!)** ve světlém rozhraní inspirovaném nativním editorem Open Workspace.
+Moderní, 100% lokální editor pro tvorbu vlastních postřehových karetních her typu **Dobble (Spot It!)** ve světlém rozhraní inspirovaném nativním editorem Open Workspace.
 
-Žádné obrázky se nikam neodesílají — vše běží čistě v prohlížeči (včetně ukládání v IndexedDB a generování PDF/ZIP).
+Žádné obrázky se nikam neodesílají — vše běží čistě lokálně (včetně ukládání v IndexedDB a generování PDF/ZIP).
 
 ## Hlavní funkce
 - **Všech 7 matematicky platných velikostí sady** (konečné projektivní roviny $\mathbb{F}_q$ + živá matematická kontrola všech dvojic karet):
@@ -13,18 +13,18 @@ Moderní, 100% lokální webový editor pro tvorbu vlastních postřehových kar
 - **Bezkolizní OBB/SAT packing & plynulé otáčení:** Plně náhodné plynulé úhly `0°–360°` (i režimy `±rozsah`, `45°`, `90°`, `0°`), variace velikostí symbolů, zohlednění obrázku i jeho popisku bez překryvů + přímé přetažení a doladění jednotlivých symbolů přímo na kartě.
 - **Velikost zadní strany (motiv i bleed):** Nezávislé ovládání velikosti motivu (`15–120 %` / `cover`) i fyzického přesahu zadní karty (`-5` až `+10 mm`), vzory pozadí, oboustranný duplex (dlouhá/krátká hrana) a kalibrační posun X/Y v mm.
 - **4 živé pohledy bez nutnosti exportovat:** *Detail karty (Přední + Zadní)*, *Tiskové archy A4/A3/Letter*, *Mřížka všech karet (se zvýrazněním vybraného symbolu)* a *Zkušební hra*.
-- **Export & zálohy:** Tiskové PDF (150/300 DPI, přesné mm, ořezové značky), přímý tisk (`Ctrl+P`), ZIP jednotlivých karet PNG (průhledné/bílé pozadí), PNG tiskových archů, projekt `.dobble` a **čistý JSON preset nastavení** (bez obrázků).
+- **Export & zálohy:** Tiskové PDF (150/300 DPI, přesné mm, ořezové značky), přímý vícestránkový tisk (`Ctrl+P`), ZIP jednotlivých karet PNG (průhledné/bílé pozadí), PNG tiskových archů, projekt `.dobble` a **čistý JSON preset nastavení** (bez obrázků).
 
 ## Spuštění
 
-### 1. Lokálně přes `start.cmd` (Windows)
-Stačí poklepat na `start.cmd` — automaticky spustí `double-generator.exe` (pokud existuje) nebo nastartuje lokální webový server a otevře prohlížeč.
-
-### 2. Portable `double-generator.exe` (bez instalace Node.js)
+### 1. Samostatná portable desktopová aplikace (`double-generator.exe` — mimo prohlížeč)
+Jediný přenosný soubor `double-generator.exe` (Rust + nativní Windows WebView2, bez instalace a bez konzolového okna). Po dvojkliku otevře vlastní desktopové okno s celou aplikací plně offline.
 ```powershell
 npm run build:portable
 ```
-Vytvoří samostatný soubor `double-generator.exe` (~7 MB) s celým frontendem uvnitř. Dvojklikem nastartuje lokální server na volném portu a otevře aplikaci v prohlížeči.
+
+### 2. Lokální webový server v prohlížeči (`start.cmd`)
+Poklepáním na `start.cmd` se nastartuje lokální webový server (`http://127.0.0.1:4173`) a otevře aplikaci v prohlížeči.
 
 ### 3. Docker / Docker Compose
 ```bash

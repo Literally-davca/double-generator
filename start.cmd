@@ -3,22 +3,14 @@ setlocal
 cd /d "%~dp0"
 
 echo ==================================================
-echo   Double Generator - Local Launcher
+echo   Double Generator - Local Web Server Launcher
 echo ==================================================
 
-REM 1. If portable single-file executable exists, launch it directly (zero dependencies)
-if exist "%~dp0double-generator.exe" (
-    echo Spoustim portable double-generator.exe ...
-    start "" "%~dp0double-generator.exe"
-    exit /b 0
-)
-
-REM 2. Otherwise start via Node.js + Vite preview
 where node >nul 2>nul
 if errorlevel 1 (
-    echo [CHYBA] Node.js nebyl nalezen a double-generator.exe neexistuje.
-    echo Nainstaluj Node.js (https://nodejs.org) nebo sestav double-generator.exe pomoci:
-    echo   npm run build:portable
+    echo [CHYBA] Node.js nebyl nalezen.
+    echo Pro spusteni mimo prohlizec pouzij samostatnou portable aplikaci double-generator.exe,
+    echo nebo nainstaluj Node.js z https://nodejs.org.
     pause
     exit /b 1
 )
