@@ -124,15 +124,27 @@ export function useDobbleStore(lang: Language) {
       if (loaded && loaded.settings && Array.isArray(loaded.symbols)) {
         // Merge with defaults in case newer fields were added
         const def = createDefaultSettings();
+        const mergedSettings: DobbleSettings = {
+          ...def,
+          ...loaded.settings,
+          caption: { ...def.caption, ...loaded.settings.caption },
+          backside: { ...def.backside, ...loaded.settings.backside },
+          print: { ...def.print, ...loaded.settings.print },
+        };
+        let symbols = loaded.symbols;
+        const targetCount = getVariantInfo(mergedSettings.symbolsPerCard).totalSymbols;
+        const isSampleOnly =
+          symbols.length > 0 && symbols.every((s) => s.id.startsWith("sample-"));
+        if (isSampleOnly && symbols.length !== targetCount) {
+          const freshSample = buildSampleSymbols(targetCount, lang);
+          symbols = freshSample.map((fresh, idx) =>
+            idx < symbols.length ? symbols[idx] : fresh,
+          );
+        }
         setProjectRaw({
           ...loaded,
-          settings: {
-            ...def,
-            ...loaded.settings,
-            caption: { ...def.caption, ...loaded.settings.caption },
-            backside: { ...def.backside, ...loaded.settings.backside },
-            print: { ...def.print, ...loaded.settings.print },
-          },
+          symbols,
+          settings: mergedSettings,
           overrides: loaded.overrides || {},
         });
       }
@@ -196,14 +208,41 @@ export function useDobbleStore(lang: Language) {
   const updateSettings = useCallback(
     (patch: Partial<DobbleSettings>, recordHistory = true) => {
       commit(
-        (p) => ({
-          ...p,
-          settings: { ...p.settings, ...patch },
-        }),
+        (p) => {
+          const nextSettings = { ...p.settings, ...patch };
+          let nextSymbols = p.symbols;
+          let nextOverrides = p.overrides;
+
+          // If switching deck size while using the built-in sample deck, auto-adjust
+          // sample symbol count to match the new variant (7..91) so no placeholders appear!
+          if (
+            patch.symbolsPerCard !== undefined &&
+            patch.symbolsPerCard !== p.settings.symbolsPerCard
+          ) {
+            nextOverrides = {};
+            const isSampleOnly =
+              p.symbols.length > 0 && p.symbols.every((s) => s.id.startsWith("sample-"));
+            if (isSampleOnly) {
+              const targetCount = getVariantInfo(patch.symbolsPerCard).totalSymbols;
+              const freshSample = buildSampleSymbols(targetCount, lang);
+              // Preserve any custom captions or crops the user made on earlier sample slots
+              nextSymbols = freshSample.map((fresh, idx) =>
+                idx < p.symbols.length ? p.symbols[idx] : fresh,
+              );
+            }
+          }
+
+          return {
+            ...p,
+            symbols: nextSymbols,
+            settings: nextSettings,
+            overrides: nextOverrides,
+          };
+        },
         recordHistory,
       );
     },
-    [commit],
+    [commit, lang],
   );
 
   const updateCaptionSettings = useCallback(

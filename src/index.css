@@ -117,32 +117,54 @@ input[type="range"] {
 }
 
 /* Direct Print CSS (@media print) */
+.ep-print-only {
+  display: none;
+}
+
 @media print {
   @page {
     margin: 0;
   }
   html,
   body,
-  #root {
+  #root,
+  .ep-app-root {
+    display: block !important;
     height: auto !important;
+    min-height: 0 !important;
+    width: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
   .ep-no-print {
     display: none !important;
   }
   .ep-print-only {
     display: block !important;
+    width: auto !important;
+    height: auto !important;
   }
   .ep-print-page {
-    page-break-after: always;
-    break-after: page;
-    width: 100%;
-    margin: 0;
-    padding: 0;
+    display: block !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
   }
   .ep-print-page:last-child {
-    page-break-after: auto;
-    break-after: auto;
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+  .ep-print-page img {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain !important;
   }
 }

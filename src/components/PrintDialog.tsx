@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DobbleProject, Language } from "../types/dobble";
+import type { DobbleProject, DuplexExportMode, Language } from "../types/dobble";
 import { generateDeckIndices } from "../lib/math";
 import { renderSheetToCanvas } from "../lib/cardRenderer";
 import { computeSheetGeometry } from "../lib/sheetLayout";
@@ -11,7 +11,20 @@ export interface PrintDialogProps {
   open: boolean;
   project: DobbleProject;
   onClose: () => void;
+  onUpdatePrint: (patch: Partial<DobbleProject["settings"]["print"]>) => void;
   onPreparePrintImages: (dataUrls: string[]) => void;
+}
+
+function decodeDataUrl(src: string): Promise<void> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve();
+    img.onerror = () => resolve();
+    img.src = src;
+    if (typeof img.decode === "function") {
+      img.decode().then(() => resolve(), () => resolve());
+    }
+  });
 }
 
 export function PrintDialog({
@@ -19,10 +32,12 @@ export function PrintDialog({
   open,
   project,
   onClose,
+  onUpdatePrint,
   onPreparePrintImages,
 }: PrintDialogProps) {
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
   const [preparing, setPreparing] = useState(false);
+  const [progress, setProgress] = useState<{ cur: number; total: number } | null>(null);
 
   if (!open) return null;
 
@@ -37,7 +52,11 @@ export function PrintDialog({
     setPreparing(true);
     try {
       const urls: string[] = [];
+      let done = 0;
+
       for (let s = 0; s < totalFront; s++) {
+        done++;
+        setProgress({ cur: done, total: totalPages });
         const front = await renderSheetToCanvas(
           deck,
           s,
@@ -50,6 +69,8 @@ export function PrintDialog({
         urls.push(front.toDataURL("image/png"));
 
         if (includeBack && project.settings.print.duplexExportMode === "interleaved") {
+          done++;
+          setProgress({ cur: done, total: totalPages });
           const back = await renderSheetToCanvas(
             deck,
             s,
@@ -65,6 +86,8 @@ export function PrintDialog({
 
       if (includeBack && project.settings.print.duplexExportMode === "front-then-back") {
         for (let s = 0; s < totalFront; s++) {
+          done++;
+          setProgress({ cur: done, total: totalPages });
           const back = await renderSheetToCanvas(
             deck,
             s,
@@ -78,24 +101,32 @@ export function PrintDialog({
         }
       }
 
+      // Ensure all generated page images are fully decoded before opening print dialog
+      await Promise.all(urls.map(decodeDataUrl));
       onPreparePrintImages(urls);
       onClose();
-      window.setTimeout(() => window.print(), 220);
+
+      // Wait two animation frames so React mounts all .ep-print-page nodes cleanly
+      await new Promise<void>((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      );
+      window.setTimeout(() => window.print(), 120);
     } finally {
       setPreparing(false);
+      setProgress(null);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
+      className="ep-no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]"
       onClick={() => !preparing && onClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t("printTitle")}
-        className="w-full max-w-[440px] overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl"
+        className="w-full max-w-[460px] overflow-hidden rounded-3xl border border-line bg-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line-subtle px-5 py-4">
@@ -114,7 +145,7 @@ export function PrintDialog({
         </div>
 
         <div className="space-y-3 px-5 py-4 text-xs text-fg-body">
-          <div className="rounded-2xl border border-line bg-surface-subtle p-3.5 space-y-1.5">
+          <div className="space-y-1.5 rounded-2xl border border-line bg-surface-subtle p-3.5">
             <div className="flex justify-between">
               <span className="text-fg-muted">{lang === "cs" ? "Formát papíru" : "Paper size"}</span>
               <span className="font-semibold text-fg">{geom.paper.label}</span>
@@ -126,13 +157,13 @@ export function PrintDialog({
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-fg-muted">{lang === "cs" ? "Celkem stránek" : "Total pages"}</span>
-              <span className="font-semibold text-fg">{totalPages}</span>
+              <span className="text-fg-muted">{lang === "cs" ? "Celkem stránek k tisku" : "Total pages to print"}</span>
+              <span className="font-semibold text-primary tabular-nums">{totalPages}</span>
             </div>
             {includeBack && (
               <div className="flex justify-between">
                 <span className="text-fg-muted">{lang === "cs" ? "Oboustranný tisk" : "Duplex"}</span>
-                <span className="font-semibold text-primary">
+                <span className="font-semibold text-fg">
                   {project.settings.backside.duplexEdge === "long" ? t("longEdge") : t("shortEdge")} · bleed{" "}
                   {project.settings.backside.bleedMm >= 0 ? "+" : ""}
                   {project.settings.backside.bleedMm} mm
@@ -140,6 +171,39 @@ export function PrintDialog({
               </div>
             )}
           </div>
+
+          {project.settings.backside.enabled && (
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2">
+              <span className="font-medium text-fg-body">
+                {lang === "cs" ? "Řazení stran:" : "Page order:"}
+              </span>
+              <select
+                value={project.settings.print.duplexExportMode}
+                onChange={(e) =>
+                  onUpdatePrint({ duplexExportMode: e.target.value as DuplexExportMode })
+                }
+                className="rounded-lg border border-line bg-surface px-2 py-1 text-xs font-semibold text-fg outline-none focus:border-primary"
+              >
+                <option value="interleaved">
+                  {lang === "cs" ? "Prokládaně (přední/zadní)" : "Interleaved (duplex)"}
+                </option>
+                <option value="front-then-back">
+                  {lang === "cs" ? "Všechny přední, pak zadní" : "All fronts, then backs"}
+                </option>
+                <option value="front-only">
+                  {lang === "cs" ? "Jen přední strany" : "Front sides only"}
+                </option>
+              </select>
+            </label>
+          )}
+
+          {progress && (
+            <div className="rounded-xl border border-accent-selected bg-accent-tint px-3 py-2 font-semibold text-primary">
+              {lang === "cs" ? "Připravuji stránky k tisku..." : "Preparing print sheets..."} (
+              {progress.cur} / {progress.total})
+            </div>
+          )}
+
           <p className="text-[11.5px] text-fg-muted">
             {lang === "cs"
               ? "V dialogu tiskárny nastav měřítko na 100 % (Skutečná velikost) a okraje na Žádné, aby rozměry v mm seděly přesně."
@@ -169,8 +233,8 @@ export function PrintDialog({
                   ? "Připravuji archy..."
                   : "Preparing sheets..."
                 : lang === "cs"
-                  ? "Otevřít tisk"
-                  : "Print now"}
+                  ? `Otevřít tisk (${totalPages} str.)`
+                  : `Print (${totalPages} pages)`}
             </span>
           </button>
         </div>

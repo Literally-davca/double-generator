@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DetailSide, Language, RibbonMode, ViewMode } from "./types/dobble";
 import { generateDeckIndices, getVariantInfo, verifyDeck } from "./lib/math";
+import { PAPER_DIMENSIONS } from "./lib/sheetLayout";
 import {
   exportProjectFile,
   exportSettingsPreset,
@@ -142,7 +143,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
+    <div className="ep-app-root flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
       {/* Hidden File Inputs */}
       <input
         ref={addImagesInputRef}
@@ -586,17 +587,28 @@ export default function App() {
         open={printOpen}
         project={project}
         onClose={() => setPrintOpen(false)}
+        onUpdatePrint={store.updatePrintSettings}
         onPreparePrintImages={setPrintPageUrls}
       />
 
-      {/* Print-Only Sheet Container */}
-      <div className="ep-print-only hidden">
-        {printPageUrls.map((url, idx) => (
-          <div key={idx} className="ep-print-page">
-            <img src={url} alt="" className="block h-auto w-full" />
-          </div>
-        ))}
-      </div>
+      {/* Print-Only Sheet Container with exact physical page sizing */}
+      {printPageUrls.length > 0 && (
+        <div className="ep-print-only">
+          <style>{`@media print { @page { size: ${PAPER_DIMENSIONS[project.settings.print.paperSize].widthMm}mm ${PAPER_DIMENSIONS[project.settings.print.paperSize].heightMm}mm; margin: 0; } }`}</style>
+          {printPageUrls.map((url, idx) => (
+            <div
+              key={idx}
+              className="ep-print-page"
+              style={{
+                width: `${PAPER_DIMENSIONS[project.settings.print.paperSize].widthMm}mm`,
+                height: `${PAPER_DIMENSIONS[project.settings.print.paperSize].heightMm}mm`,
+              }}
+            >
+              <img src={url} alt="" />
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toastMsg && (
