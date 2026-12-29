@@ -2,6 +2,7 @@ node_modules/
 dist/
 desktop/target/
 *.exe
+*.exe~
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
