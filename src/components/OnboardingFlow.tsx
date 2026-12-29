@@ -347,7 +347,7 @@ export function OnboardingFlow({
   const safePreviewCard = Math.min(previewCardIdx, Math.max(0, deck.length - 1));
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-fg">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas text-fg">
       {/* Hidden File Inputs */}
       <input
         ref={addImagesInputRef}
@@ -489,21 +489,42 @@ export function OnboardingFlow({
           </div>
 
           {mode === "wizard" && (
-            <button
-              type="button"
-              onClick={() => onCompleteWizard({ ...draft, updatedAt: Date.now() })}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-semibold text-fg-body hover:border-line-strong hover:bg-canvas-hover"
-            >
-              <span>{cs ? "Přeskočit do editoru" : "Skip to editor"}</span>
-              <MdiIcon path={ICONS.chevronRight} size={15} />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onCompleteWizard({ ...draft, updatedAt: Date.now() })}
+                className="hidden h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-secondary hover:border-line-strong hover:bg-canvas-hover hover:text-fg sm:inline-flex"
+              >
+                <span>{cs ? "Přeskočit do editoru" : "Skip to editor"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingPdf}
+                onClick={() => {
+                  if (step < 4) setStep((s) => (s + 1) as 1 | 2 | 3 | 4);
+                  else onCompleteWizard({ ...draft, updatedAt: Date.now() });
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-full bg-primary px-4 text-xs font-semibold text-on-fill shadow-xs transition-colors hover:bg-primary-hover disabled:opacity-50"
+              >
+                <span>
+                  {step < 4
+                    ? cs
+                      ? "Pokračovat"
+                      : "Continue"
+                    : cs
+                      ? "Pokračovat do editoru"
+                      : "Continue to editor"}
+                </span>
+                <MdiIcon path={step < 4 ? ICONS.chevronRight : ICONS.check} size={15} />
+              </button>
+            </>
           )}
         </div>
       </header>
 
       {/* ==================== WELCOME HUB ==================== */}
       {mode === "hub" && (
-        <main className="flex flex-1 flex-col items-center overflow-y-auto px-5 py-10">
+        <main className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 py-10">
           <div className="w-full max-w-[920px] space-y-7">
             <div className="text-center">
               <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">
@@ -670,7 +691,7 @@ export function OnboardingFlow({
       {/* ==================== 4-STEP WIZARD ==================== */}
       {mode === "wizard" && (
         <>
-          <main ref={wizardMainRef} className="flex-1 overflow-y-auto px-5 py-6">
+          <main ref={wizardMainRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
             <div className="mx-auto w-full max-w-[1040px]">
               {/* STEP 1: Name & Deck Size */}
               {step === 1 && (
@@ -1671,8 +1692,8 @@ export function OnboardingFlow({
             </div>
           </main>
 
-          {/* Bottom Wizard Navigation Footer */}
-          <footer className="flex h-16 shrink-0 items-center justify-between border-t border-line bg-surface px-6">
+          {/* Bottom Wizard Navigation Footer (always pinned & visible) */}
+          <footer className="z-20 flex h-16 shrink-0 items-center justify-between border-t border-line bg-surface px-6 shadow-[0_-4px_16px_rgba(15,23,42,0.05)]">
             <button
               type="button"
               onClick={() => {
@@ -1688,20 +1709,28 @@ export function OnboardingFlow({
                     ? "Zpět na rozcestník"
                     : "Back to home"
                   : cs
-                    ? "Předchozí krok"
-                    : "Previous"}
+                    ? "Zpět"
+                    : "Back"}
               </span>
             </button>
+
+            <span className="hidden text-xs font-medium text-fg-muted sm:inline">
+              {cs ? `Krok ${step} ze 4 · ${stepsMeta[step - 1].label}` : `Step ${step} of 4 · ${stepsMeta[step - 1].label}`}
+            </span>
 
             <div className="flex items-center gap-2.5">
               {step < 4 ? (
                 <button
                   type="button"
                   onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3 | 4)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-on-fill shadow-xs hover:bg-primary-hover"
+                  className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-2.5 text-sm font-semibold text-on-fill shadow-sm transition-colors hover:bg-primary-hover"
                 >
-                  <span>{cs ? "Další krok" : "Next step"}</span>
-                  <MdiIcon path={ICONS.chevronRight} size={16} />
+                  <span>
+                    {cs
+                      ? `Pokračovat (${stepsMeta[step].label})`
+                      : `Continue (${stepsMeta[step].label})`}
+                  </span>
+                  <MdiIcon path={ICONS.chevronRight} size={18} />
                 </button>
               ) : (
                 <>
@@ -1709,7 +1738,7 @@ export function OnboardingFlow({
                     type="button"
                     disabled={exportingPdf}
                     onClick={() => void handleExportPdfDirectly()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2 text-xs font-semibold text-fg hover:border-line-strong hover:bg-canvas-hover disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2.5 text-xs font-semibold text-fg hover:border-line-strong hover:bg-canvas-hover disabled:opacity-50"
                   >
                     <MdiIcon path={ICONS.pdf} size={16} className="text-primary" />
                     <span>
@@ -1726,10 +1755,10 @@ export function OnboardingFlow({
                     type="button"
                     disabled={exportingPdf}
                     onClick={() => onCompleteWizard({ ...draft, updatedAt: Date.now() })}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-5 py-2 text-xs font-semibold text-on-fill shadow-xs hover:bg-primary-hover disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-2.5 text-sm font-semibold text-on-fill shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-50"
                   >
-                    <MdiIcon path={ICONS.check} size={16} />
-                    <span>{cs ? "Otevřít v plném editoru" : "Open in full editor"}</span>
+                    <MdiIcon path={ICONS.check} size={18} />
+                    <span>{cs ? "Pokračovat do editoru" : "Continue to editor"}</span>
                   </button>
                 </>
               )}
