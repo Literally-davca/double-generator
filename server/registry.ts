@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import type { WebSocket } from "ws";
 import type { DobbleProject } from "../src/types/dobble.ts";
 import type {
   ActivityEntry,
+  BrowserChannel,
   ExposedProject,
   McpAccessMode,
   ServerToBrowserMessage,
@@ -60,49 +60,50 @@ export class ProjectRegistry {
     return pin.trim();
   }
 
-  private sendToBrowser(ws: WebSocket | null, msg: ServerToBrowserMessage) {
-    if (!ws || ws.readyState !== 1) return;
+  private sendToBrowser(channel: BrowserChannel | null, msg: ServerToBrowserMessage) {
+    if (!channel || !channel.isOpen()) return;
     try {
-      ws.send(JSON.stringify(msg));
+      channel.send(msg);
     } catch {
-      // ignore closed socket
+      // ignore closed transport
     }
   }
 
   /**
-   * Registers a browser project (or reconnects to an existing hybrid RAM snapshot).
-   * If the server has a newer revision (AI edited while browser tab was closed),
-   * returns `syncProject` so the browser updates its IndexedDB cleanly!
+   * Registers a project (via HTTP POST or WebSocket) and optionally attaches a live channel.
    */
-  registerBrowser(
-    ws: WebSocket,
+  registerProject(
+    channel: BrowserChannel | null,
     params: {
       projectId?: string;
       project: DobbleProject;
       clientRevision: number;
       accessMode?: McpAccessMode;
     },
-  ): ExposedProject {
+  ): {
+    entry: ExposedProject;
+    payload: Extract<ServerToBrowserMessage, { type: "registered" }>;
+  } {
     const now = Date.now();
     const existing = params.projectId ? this.projects.get(params.projectId) : undefined;
 
     if (existing) {
-      // Reattach WebSocket to existing exposed project
-      existing.browserWs = ws;
-      existing.disconnectedAt = null;
+      if (channel) {
+        existing.browserChannel = channel;
+        existing.disconnectedAt = null;
+      }
       existing.lastActivityAt = now;
       if (params.accessMode) existing.accessMode = params.accessMode;
 
       let syncProject: DobbleProject | undefined;
       if (existing.revision > params.clientRevision) {
-        // Server has newer edits performed by AI while the browser tab was offline!
         syncProject = existing.project;
       } else {
         existing.project = params.project;
         existing.revision = Math.max(existing.revision, params.clientRevision);
       }
 
-      this.sendToBrowser(ws, {
+      const payload: Extract<ServerToBrowserMessage, { type: "registered" }> = {
         type: "registered",
         projectId: existing.projectId,
         pin: existing.pin,
@@ -111,8 +112,9 @@ export class ProjectRegistry {
         connectedAgents: existing.unlockedBySessions.size,
         activityLog: existing.activityLog,
         syncProject,
-      });
-      return existing;
+      };
+      this.sendToBrowser(channel, payload);
+      return { entry: existing, payload };
     }
 
     const projectId =
@@ -126,9 +128,9 @@ export class ProjectRegistry {
       accessMode: params.accessMode ?? "read-write",
       project: params.project,
       revision: Math.max(1, params.clientRevision || 1),
-      browserWs: ws,
+      browserChannel: channel,
       connectedAt: now,
-      disconnectedAt: null,
+      disconnectedAt: channel ? null : now,
       lastActivityAt: now,
       activityLog: [],
       unlockedBySessions: new Set(),
@@ -137,7 +139,7 @@ export class ProjectRegistry {
     this.projects.set(projectId, entry);
     this.pinToProjectId.set(pin, projectId);
 
-    this.sendToBrowser(ws, {
+    const payload: Extract<ServerToBrowserMessage, { type: "registered" }> = {
       type: "registered",
       projectId: entry.projectId,
       pin: entry.pin,
@@ -145,31 +147,45 @@ export class ProjectRegistry {
       revision: entry.revision,
       connectedAgents: 0,
       activityLog: [],
-    });
+    };
+    this.sendToBrowser(channel, payload);
+    return { entry, payload };
+  }
 
+  /**
+   * Attaches a live WebSocket or SSE channel to an already-registered project.
+   */
+  attachChannel(projectId: string, channel: BrowserChannel): ExposedProject | null {
+    const entry = this.projects.get(projectId);
+    if (!entry) return null;
+    if (entry.browserChannel && entry.browserChannel !== channel) {
+      entry.browserChannel.close();
+    }
+    entry.browserChannel = channel;
+    entry.disconnectedAt = null;
+    entry.lastActivityAt = Date.now();
+    this.broadcastState(entry);
     return entry;
   }
 
   updateSnapshotFromBrowser(projectId: string, project: DobbleProject, clientRevision: number) {
     const entry = this.projects.get(projectId);
-    if (!entry) return;
+    if (!entry) return false;
     entry.project = project;
     entry.revision = Math.max(entry.revision + 1, clientRevision);
     entry.lastActivityAt = Date.now();
+    return true;
   }
 
-  setAccessMode(projectId: string, accessMode: McpAccessMode) {
+  setAccessMode(projectId: string, accessMode: McpAccessMode): ExposedProject | null {
     const entry = this.projects.get(projectId);
-    if (!entry) return;
+    if (!entry) return null;
     entry.accessMode = accessMode;
     this.broadcastState(entry);
+    return entry;
   }
 
-  /**
-   * Immediately invalidates the old PIN, disconnects existing AI sessions from this project,
-   * and issues a brand-new PIN.
-   */
-  regeneratePin(projectId: string): string | null {
+  regeneratePin(projectId: string): ExposedProject | null {
     const entry = this.projects.get(projectId);
     if (!entry) return null;
 
@@ -184,28 +200,26 @@ export class ProjectRegistry {
     this.pinToProjectId.set(nextPin, projectId);
     this.recordActivity(entry, "system", "PIN obnoven — předchozí AI relace odpojeny", true);
     this.broadcastState(entry);
-    return nextPin;
+    return entry;
   }
 
-  /**
-   * Immediately deletes the project snapshot from RAM and revokes all MCP access.
-   */
-  unpublish(projectId: string) {
+  unpublish(projectId: string): boolean {
     const entry = this.projects.get(projectId);
-    if (!entry) return;
+    if (!entry) return false;
     this.pinToProjectId.delete(entry.pin);
     for (const sid of entry.unlockedBySessions) {
       this.sessionUnlocked.get(sid)?.delete(projectId);
     }
     this.projects.delete(projectId);
-    this.sendToBrowser(entry.browserWs, { type: "unpublished", projectId });
+    this.sendToBrowser(entry.browserChannel, { type: "unpublished", projectId });
+    return true;
   }
 
-  handleBrowserDisconnect(ws: WebSocket) {
+  handleChannelDisconnect(channel: BrowserChannel) {
     const now = Date.now();
     for (const entry of this.projects.values()) {
-      if (entry.browserWs === ws) {
-        entry.browserWs = null;
+      if (entry.browserChannel === channel) {
+        entry.browserChannel = null;
         entry.disconnectedAt = now;
       }
     }
@@ -230,11 +244,7 @@ export class ProjectRegistry {
     }
   }
 
-  /**
-   * Authenticates an MCP client session for a single exposed project using its PIN.
-   */
   connectSessionWithPin(mcpSessionId: string, rawPin: string): ExposedProject {
-    // Simple per-session brute-force throttle (max 12 bad attempts / minute)
     const now = Date.now();
     const bucket = this.pinAttempts.get(mcpSessionId);
     if (bucket && bucket.resetAt > now && bucket.count >= 12) {
@@ -319,15 +329,12 @@ export class ProjectRegistry {
     return entry;
   }
 
-  /**
-   * Executes an RPC call in the connected browser tab over WebSocket.
-   */
   callBrowserRpc(
     entry: ExposedProject,
     action: string,
     params: Record<string, unknown>,
   ): Promise<{ result: unknown; updatedProject?: DobbleProject }> {
-    if (!entry.browserWs || entry.browserWs.readyState !== 1) {
+    if (!entry.browserChannel || !entry.browserChannel.isOpen()) {
       return Promise.reject(new Error("BROWSER_OFFLINE"));
     }
 
@@ -339,7 +346,7 @@ export class ProjectRegistry {
       }, RPC_TIMEOUT_MS);
 
       this.pendingRpcs.set(requestId, { resolve, reject, timer });
-      this.sendToBrowser(entry.browserWs, {
+      this.sendToBrowser(entry.browserChannel, {
         type: "rpc_request",
         requestId,
         action,
@@ -348,10 +355,6 @@ export class ProjectRegistry {
     });
   }
 
-  /**
-   * Runs a mutation via the live browser if online, or directly on the hybrid RAM
-   * snapshot if the browser tab is temporarily closed (within the 15-min TTL).
-   */
   async mutateProject(
     entry: ExposedProject,
     toolName: string,
@@ -360,7 +363,7 @@ export class ProjectRegistry {
     browserParams: Record<string, unknown>,
     offlineMutator: (project: DobbleProject) => DobbleProject,
   ): Promise<{ online: boolean; revision: number; result?: unknown }> {
-    if (entry.browserWs && entry.browserWs.readyState === 1) {
+    if (entry.browserChannel && entry.browserChannel.isOpen()) {
       const { result, updatedProject } = await this.callBrowserRpc(
         entry,
         browserAction,
@@ -377,7 +380,6 @@ export class ProjectRegistry {
       return { online: true, revision: entry.revision, result };
     }
 
-    // Browser tab temporarily closed -> apply mutation to hybrid RAM snapshot!
     entry.project = { ...offlineMutator(entry.project), updatedAt: Date.now() };
     entry.revision += 1;
     entry.lastActivityAt = Date.now();
@@ -394,7 +396,7 @@ export class ProjectRegistry {
       ok,
     };
     entry.activityLog = [item, ...entry.activityLog].slice(0, MAX_ACTIVITY_LOG);
-    this.sendToBrowser(entry.browserWs, {
+    this.sendToBrowser(entry.browserChannel, {
       type: "activity",
       entry: item,
       connectedAgents: entry.unlockedBySessions.size,
@@ -402,7 +404,7 @@ export class ProjectRegistry {
   }
 
   private broadcastState(entry: ExposedProject) {
-    this.sendToBrowser(entry.browserWs, {
+    this.sendToBrowser(entry.browserChannel, {
       type: "state_updated",
       projectId: entry.projectId,
       pin: entry.pin,

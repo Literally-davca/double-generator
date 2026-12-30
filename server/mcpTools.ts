@@ -38,7 +38,7 @@ function summarizeProjectForAi(entry: {
   projectId: string;
   accessMode: string;
   revision: number;
-  browserWs: unknown;
+  browserChannel: { isOpen: () => boolean } | null;
   project: DobbleProject;
 }) {
   const { project } = entry;
@@ -51,7 +51,7 @@ function summarizeProjectForAi(entry: {
     projectId: entry.projectId,
     title: project.title,
     accessMode: entry.accessMode,
-    browserOnline: Boolean(entry.browserWs),
+    browserOnline: Boolean(entry.browserChannel?.isOpen()),
     revision: entry.revision,
     variant,
     mathValid: verification.valid,
@@ -148,7 +148,7 @@ export function createDoubleGeneratorMcpServer(
           projectId: e.projectId,
           title: e.project.title,
           accessMode: e.accessMode,
-          browserOnline: Boolean(e.browserWs),
+          browserOnline: Boolean(e.browserChannel?.isOpen()),
           revision: e.revision,
           symbolsCount: e.project.symbols.length,
           requiredSymbols: v.totalSymbols,

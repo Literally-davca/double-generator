@@ -1,7 +1,13 @@
-import type { WebSocket } from "ws";
 import type { DobbleProject } from "../src/types/dobble.ts";
 
 export type McpAccessMode = "read-write" | "read-only";
+
+export interface BrowserChannel {
+  kind: "ws" | "sse";
+  send: (msg: ServerToBrowserMessage) => void;
+  isOpen: () => boolean;
+  close: () => void;
+}
 
 export interface ActivityEntry {
   id: string;
@@ -17,7 +23,7 @@ export interface ExposedProject {
   accessMode: McpAccessMode;
   project: DobbleProject;
   revision: number;
-  browserWs: WebSocket | null;
+  browserChannel: BrowserChannel | null;
   connectedAt: number;
   disconnectedAt: number | null;
   lastActivityAt: number;

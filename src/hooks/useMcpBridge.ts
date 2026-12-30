@@ -105,7 +105,10 @@ export function useMcpBridge(options: {
   const [mcpAvailable, setMcpAvailable] = useState(false);
   const [serverInfo, setServerInfo] = useState<McpServerInfo | null>(null);
   const [isExposed, setIsExposed] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [transportKind, setTransportKind] = useState<"ws" | "sse" | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [pin, setPin] = useState<string | null>(null);
   const [accessMode, setAccessModeState] = useState<McpAccessMode>("read-write");
@@ -113,6 +116,7 @@ export function useMcpBridge(options: {
   const [activityLog, setActivityLog] = useState<McpActivityItem[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const sseRef = useRef<EventSource | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const shouldStayExposedRef = useRef(false);
   const projectRef = useRef(project);
@@ -151,15 +155,21 @@ export function useMcpBridge(options: {
   // Execute incoming MCP RPC commands directly in the browser!
   const handleRpcRequest = useCallback(
     async (requestId: string, action: string, params: Record<string, unknown>) => {
-      const ws = wsRef.current;
       const reply = (payload: {
         ok: boolean;
         result?: unknown;
         error?: string;
         updatedProject?: DobbleProject;
       }) => {
+        const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "rpc_response", requestId, ...payload }));
+        } else {
+          void fetch("/api/mcp/rpc-response", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ requestId, ...payload }),
+          }).catch(() => undefined);
         }
       };
 
@@ -575,98 +585,236 @@ export function useMcpBridge(options: {
     [],
   );
 
-  const connectWebSocket = useCallback(
-    (resumeSession?: StoredBridgeSession | null) => {
-      if (wsRef.current && wsRef.current.readyState <= 1) return;
+  const closeLiveChannels = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      const old = wsRef.current;
+      wsRef.current = null;
+      if (old.readyState <= WebSocket.OPEN) old.close();
+    }
+    if (sseRef.current) {
+      sseRef.current.close();
+      sseRef.current = null;
+    }
+    setWsConnected(false);
+    setTransportKind(null);
+  }, []);
+
+  const handleServerMessage = useCallback(
+    (msg: Record<string, unknown>) => {
+      if (msg.type === "state_updated") {
+        setPin(String(msg.pin || ""));
+        const mode = msg.accessMode === "read-only" ? "read-only" : "read-write";
+        setAccessModeState(mode);
+        accessModeRef.current = mode;
+        setConnectedAgents(Number(msg.connectedAgents) || 0);
+        setActivityLog((msg.activityLog as McpActivityItem[]) || []);
+      } else if (msg.type === "activity") {
+        setActivityLog((prev) => [msg.entry as McpActivityItem, ...prev].slice(0, 30));
+        setConnectedAgents(Number(msg.connectedAgents) || 0);
+      } else if (msg.type === "rpc_request") {
+        void handleRpcRequest(
+          String(msg.requestId),
+          String(msg.action),
+          (msg.params as Record<string, unknown>) || {},
+        );
+      } else if (msg.type === "unpublished") {
+        shouldStayExposedRef.current = false;
+        closeLiveChannels();
+        setIsExposed(false);
+        setPin(null);
+        setProjectId(null);
+        projectIdRef.current = null;
+        writeStoredSession(null);
+      }
+    },
+    [closeLiveChannels, handleRpcRequest],
+  );
+
+  const connectSseFallback = useCallback(
+    (pid: string) => {
+      if (!shouldStayExposedRef.current) return;
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
+      const es = new EventSource(`/api/mcp/events?projectId=${encodeURIComponent(pid)}`);
+      sseRef.current = es;
+      es.onopen = () => {
+        setWsConnected(true);
+        setTransportKind("sse");
+      };
+      es.onmessage = (event) => {
+        try {
+          handleServerMessage(JSON.parse(String(event.data)));
+        } catch {
+          // ignore
+        }
+      };
+      es.onerror = () => {
+        setWsConnected(false);
+      };
+    },
+    [handleServerMessage],
+  );
+
+  const attachLiveChannel = useCallback(
+    (pid: string) => {
+      closeLiveChannels();
+      if (!shouldStayExposedRef.current) return;
 
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${proto}//${window.location.host}/ws/bridge`;
-      const ws = new WebSocket(wsUrl);
+      const wsUrl = `${proto}//${window.location.host}/ws/bridge?projectId=${encodeURIComponent(pid)}`;
+
+      let opened = false;
+      let fellBack = false;
+      const fallbackToSse = () => {
+        if (fellBack || !shouldStayExposedRef.current) return;
+        fellBack = true;
+        if (wsRef.current) {
+          const old = wsRef.current;
+          wsRef.current = null;
+          if (old.readyState <= WebSocket.OPEN) old.close();
+        }
+        connectSseFallback(pid);
+      };
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        fallbackToSse();
+        return;
+      }
       wsRef.current = ws;
 
+      // If WebSocket doesn't upgrade within 3s (e.g. reverse proxy blocks WS), fall back to HTTP SSE
+      const openTimeout = window.setTimeout(() => {
+        if (!opened) fallbackToSse();
+      }, 3000);
+
       ws.onopen = () => {
+        opened = true;
+        window.clearTimeout(openTimeout);
         setWsConnected(true);
-        ws.send(
-          JSON.stringify({
-            type: "register",
+        setTransportKind("ws");
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          handleServerMessage(JSON.parse(String(event.data)));
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onerror = () => {
+        window.clearTimeout(openTimeout);
+        if (!opened) fallbackToSse();
+      };
+
+      ws.onclose = () => {
+        window.clearTimeout(openTimeout);
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        if (!opened) {
+          fallbackToSse();
+          return;
+        }
+        setWsConnected(false);
+        setTransportKind(null);
+        if (shouldStayExposedRef.current && projectIdRef.current) {
+          reconnectTimerRef.current = window.setTimeout(() => {
+            if (projectIdRef.current) attachLiveChannel(projectIdRef.current);
+          }, 2000);
+        }
+      };
+    },
+    [closeLiveChannels, connectSseFallback, handleServerMessage],
+  );
+
+  const registerOverHttp = useCallback(
+    async (resumeSession?: StoredBridgeSession | null) => {
+      setIsConnecting(true);
+      setError(null);
+      try {
+        const res = await fetch("/api/mcp/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
             projectId: resumeSession?.projectId ?? projectIdRef.current ?? undefined,
             project: projectRef.current,
             clientRevision: resumeSession?.revision ?? revisionRef.current,
             accessMode: resumeSession?.accessMode ?? accessModeRef.current,
           }),
-        );
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(String(event.data));
-          if (msg.type === "registered") {
-            projectIdRef.current = msg.projectId;
-            accessModeRef.current = msg.accessMode;
-            revisionRef.current = msg.revision;
-            setProjectId(msg.projectId);
-            setPin(msg.pin);
-            setAccessModeState(msg.accessMode);
-            setConnectedAgents(msg.connectedAgents || 0);
-            setActivityLog(msg.activityLog || []);
-            setIsExposed(true);
-            writeStoredSession({
-              exposed: true,
-              projectId: msg.projectId,
-              accessMode: msg.accessMode,
-              revision: msg.revision,
-            });
-
-            if (msg.syncProject) {
-              skipNextSnapshotRef.current = true;
-              callbacksRef.current.onSyncFromServer(msg.syncProject);
-              callbacksRef.current.onToast(
-                callbacksRef.current.lang === "cs"
-                  ? "Dosynchronizovány úpravy od AI z doby nepřítomnosti"
-                  : "Synced offline AI edits from server cache",
-              );
-            }
-          } else if (msg.type === "state_updated") {
-            setPin(msg.pin);
-            setAccessModeState(msg.accessMode);
-            accessModeRef.current = msg.accessMode;
-            setConnectedAgents(msg.connectedAgents || 0);
-            setActivityLog(msg.activityLog || []);
-          } else if (msg.type === "activity") {
-            setActivityLog((prev) => [msg.entry, ...prev].slice(0, 30));
-            setConnectedAgents(msg.connectedAgents || 0);
-          } else if (msg.type === "rpc_request") {
-            void handleRpcRequest(msg.requestId, msg.action, msg.params || {});
-          } else if (msg.type === "unpublished") {
-            shouldStayExposedRef.current = false;
-            setIsExposed(false);
-            setWsConnected(false);
-            setPin(null);
-            setProjectId(null);
-            projectIdRef.current = null;
-            writeStoredSession(null);
-            if (ws.readyState <= WebSocket.OPEN) {
-              ws.close();
-            }
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          let msg = `HTTP ${res.status}`;
+          try {
+            const parsed = JSON.parse(errText) as { error?: string };
+            if (parsed.error) msg = parsed.error;
+          } catch {
+            if (errText) msg = `${msg}: ${errText.slice(0, 120)}`;
           }
-        } catch {
-          // ignore malformed frames
+          throw new Error(msg);
         }
-      };
 
-      ws.onclose = () => {
-        if (wsRef.current === ws) {
-          wsRef.current = null;
+        const data = (await res.json()) as {
+          projectId: string;
+          pin: string;
+          accessMode: McpAccessMode;
+          revision: number;
+          connectedAgents: number;
+          activityLog: McpActivityItem[];
+          syncProject?: DobbleProject;
+        };
+
+        shouldStayExposedRef.current = true;
+        projectIdRef.current = data.projectId;
+        accessModeRef.current = data.accessMode;
+        revisionRef.current = data.revision;
+        setProjectId(data.projectId);
+        setPin(data.pin);
+        setAccessModeState(data.accessMode);
+        setConnectedAgents(data.connectedAgents || 0);
+        setActivityLog(data.activityLog || []);
+        setIsExposed(true);
+        writeStoredSession({
+          exposed: true,
+          projectId: data.projectId,
+          accessMode: data.accessMode,
+          revision: data.revision,
+        });
+
+        if (data.syncProject) {
+          skipNextSnapshotRef.current = true;
+          callbacksRef.current.onSyncFromServer(data.syncProject);
+          callbacksRef.current.onToast(
+            callbacksRef.current.lang === "cs"
+              ? "Dosynchronizovány úpravy od AI z doby nepřítomnosti"
+              : "Synced offline AI edits from server cache",
+          );
         }
-        setWsConnected(false);
-        if (shouldStayExposedRef.current) {
-          reconnectTimerRef.current = window.setTimeout(() => {
-            connectWebSocket(readStoredSession());
-          }, 2000);
-        }
-      };
+
+        attachLiveChannel(data.projectId);
+      } catch (err) {
+        const message = (err as Error).message || "MCP connection failed";
+        setError(message);
+        callbacksRef.current.onToast(
+          callbacksRef.current.lang === "cs"
+            ? `Nepodařilo se vystavit na MCP: ${message}`
+            : `Failed to expose to MCP: ${message}`,
+        );
+      } finally {
+        setIsConnecting(false);
+      }
     },
-    [handleRpcRequest],
+    [attachLiveChannel],
   );
 
   // Auto-resume MCP exposure ONCE after F5 reload (via sessionStorage)
@@ -680,119 +828,148 @@ export function useMcpBridge(options: {
       projectIdRef.current = stored.projectId;
       accessModeRef.current = stored.accessMode;
       revisionRef.current = stored.revision;
-      connectWebSocket(stored);
+      void registerOverHttp(stored);
     }
-  }, [mcpAvailable, hydrated, connectWebSocket]);
+  }, [mcpAvailable, hydrated, registerOverHttp]);
 
-  // Cleanly close WebSocket ONLY on true component unmount
+  // Cleanly close live channels ONLY on true component unmount
   useEffect(() => {
     return () => {
       shouldStayExposedRef.current = false;
-      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+      closeLiveChannels();
     };
-  }, []);
+  }, [closeLiveChannels]);
 
   // Push debounced local edits to server RAM snapshot while exposed
   useEffect(() => {
-    if (!isExposed || !wsConnected || !projectIdRef.current) return;
+    if (!isExposed || !projectIdRef.current) return;
     if (skipNextSnapshotRef.current) {
       skipNextSnapshotRef.current = false;
       return;
     }
     const timer = window.setTimeout(() => {
-      const ws = wsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN || !projectIdRef.current) return;
+      const pid = projectIdRef.current;
+      if (!pid) return;
       revisionRef.current += 1;
-      ws.send(
-        JSON.stringify({
-          type: "snapshot_update",
-          projectId: projectIdRef.current,
-          project: projectRef.current,
-          clientRevision: revisionRef.current,
-        }),
-      );
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: "snapshot_update",
+            projectId: pid,
+            project: projectRef.current,
+            clientRevision: revisionRef.current,
+          }),
+        );
+      } else {
+        void fetch("/api/mcp/snapshot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: pid,
+            project: projectRef.current,
+            clientRevision: revisionRef.current,
+          }),
+        }).catch(() => undefined);
+      }
       writeStoredSession({
         exposed: true,
-        projectId: projectIdRef.current,
+        projectId: pid,
         accessMode: accessModeRef.current,
         revision: revisionRef.current,
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [project, isExposed, wsConnected]);
+  }, [project, isExposed]);
 
   const exposeProject = useCallback(() => {
-    if (!mcpAvailable) return;
-    shouldStayExposedRef.current = true;
-    connectWebSocket(readStoredSession());
-  }, [mcpAvailable, connectWebSocket]);
+    if (!mcpAvailable || isConnecting) return;
+    void registerOverHttp(readStoredSession());
+  }, [mcpAvailable, isConnecting, registerOverHttp]);
 
   const unpublishProject = useCallback(() => {
     shouldStayExposedRef.current = false;
-    if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-    const ws = wsRef.current;
     const pid = projectIdRef.current;
-    wsRef.current = null;
+    closeLiveChannels();
     projectIdRef.current = null;
-    if (ws && ws.readyState === WebSocket.OPEN && pid) {
-      ws.send(JSON.stringify({ type: "unpublish", projectId: pid }));
-      // Wait briefly so the unpublish frame flushes cleanly before closing socket
-      window.setTimeout(() => {
-        if (ws.readyState <= WebSocket.OPEN) ws.close();
-      }, 250);
-    } else if (ws && ws.readyState <= WebSocket.OPEN) {
-      ws.close();
-    }
     setIsExposed(false);
-    setWsConnected(false);
     setPin(null);
     setProjectId(null);
     setConnectedAgents(0);
     setActivityLog([]);
+    setError(null);
     writeStoredSession(null);
+
+    if (pid) {
+      void fetch("/api/mcp/unpublish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: pid }),
+      }).catch(() => undefined);
+    }
+
     callbacksRef.current.onToast(
       callbacksRef.current.lang === "cs"
         ? "Vystavení na MCP ukončeno a projekt smazán z RAM serveru"
         : "MCP exposure stopped and removed from server RAM",
     );
-  }, []);
+  }, [closeLiveChannels]);
 
   const setAccessMode = useCallback((mode: McpAccessMode) => {
     accessModeRef.current = mode;
     setAccessModeState(mode);
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN && projectIdRef.current) {
-      ws.send(JSON.stringify({ type: "set_access_mode", projectId: projectIdRef.current, accessMode: mode }));
-      writeStoredSession({
-        exposed: true,
-        projectId: projectIdRef.current,
-        accessMode: mode,
-        revision: revisionRef.current,
-      });
-    }
+    const pid = projectIdRef.current;
+    if (!pid) return;
+    writeStoredSession({
+      exposed: true,
+      projectId: pid,
+      accessMode: mode,
+      revision: revisionRef.current,
+    });
+    void fetch("/api/mcp/access-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: pid, accessMode: mode }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.accessMode) setAccessModeState(data.accessMode);
+      })
+      .catch(() => undefined);
   }, []);
 
   const regeneratePin = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN && projectIdRef.current) {
-      ws.send(JSON.stringify({ type: "regenerate_pin", projectId: projectIdRef.current }));
-      onToast(
-        lang === "cs"
-          ? "Nový PIN vygenerován — předchozí relace odpojeny"
-          : "New PIN generated — previous AI sessions disconnected",
-      );
-    }
-  }, [lang, onToast]);
+    const pid = projectIdRef.current;
+    if (!pid) return;
+    void fetch("/api/mcp/regenerate-pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: pid }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.pin) {
+          setPin(data.pin);
+          setConnectedAgents(data.connectedAgents || 0);
+          if (Array.isArray(data.activityLog)) setActivityLog(data.activityLog);
+          callbacksRef.current.onToast(
+            callbacksRef.current.lang === "cs"
+              ? "Nový PIN vygenerován — předchozí relace odpojeny"
+              : "New PIN generated — previous AI sessions disconnected",
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   return {
     mcpAvailable,
     serverInfo,
     isExposed,
+    isConnecting,
+    error,
     wsConnected,
+    transportKind,
     projectId,
     pin,
     accessMode,

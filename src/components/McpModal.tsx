@@ -10,7 +10,10 @@ export interface McpModalProps {
   projectTitle: string;
   serverInfo: McpServerInfo | null;
   isExposed: boolean;
+  isConnecting: boolean;
+  error: string | null;
   wsConnected: boolean;
+  transportKind: "ws" | "sse" | null;
   projectId: string | null;
   pin: string | null;
   accessMode: McpAccessMode;
@@ -30,7 +33,10 @@ export function McpModal({
   projectTitle,
   serverInfo,
   isExposed,
+  isConnecting,
+  error,
   wsConnected,
+  transportKind,
   projectId,
   pin,
   accessMode,
@@ -109,8 +115,8 @@ export function McpModal({
               <p className="text-xs text-fg-muted">
                 {isExposed
                   ? cs
-                    ? `Online (${wsConnected ? "živé spojení" : "připojuji…"}) · ${connectedAgents} připojených AI · RAM TTL ${ttlMin} min`
-                    : `Online (${wsConnected ? "live bridge" : "reconnecting…"}) · ${connectedAgents} AI connected · RAM TTL ${ttlMin}m`
+                    ? `Online (${wsConnected ? (transportKind === "sse" ? "živé HTTP SSE" : "živý WebSocket") : "připojuji…"}) · ${connectedAgents} připojených AI · RAM TTL ${ttlMin} min`
+                    : `Online (${wsConnected ? (transportKind === "sse" ? "live HTTP SSE" : "live WebSocket") : "reconnecting…"}) · ${connectedAgents} AI connected · RAM TTL ${ttlMin}m`
                   : cs
                     ? "Umožní AI agentovi vidět a upravovat tento projekt živě v prohlížeči."
                     : "Allow an AI agent to inspect and edit this project live in your browser."}
@@ -128,6 +134,13 @@ export function McpModal({
 
         {/* Body */}
         <div className="max-h-[75vh] space-y-4 overflow-y-auto px-6 py-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl border border-danger-line bg-danger-tint px-4 py-2.5 text-xs font-medium text-danger">
+              <MdiIcon path={ICONS.alert} size={17} className="mt-0.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {!isExposed ? (
             <div className="space-y-4 rounded-2xl border border-line bg-surface-subtle p-5 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-surface text-primary">
@@ -147,11 +160,20 @@ export function McpModal({
               </div>
               <button
                 type="button"
+                disabled={isConnecting}
                 onClick={onExpose}
-                className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-2.5 text-sm font-semibold text-on-fill shadow-sm transition-colors hover:bg-primary-hover"
+                className="inline-flex items-center gap-2 rounded-full bg-primary px-6 py-2.5 text-sm font-semibold text-on-fill shadow-sm transition-colors hover:bg-primary-hover disabled:opacity-60"
               >
                 <MdiIcon path={ICONS.mcpOnline} size={18} />
-                <span>{cs ? "Vystavit tento projekt na MCP" : "Expose this project to MCP"}</span>
+                <span>
+                  {isConnecting
+                    ? cs
+                      ? "Připojuji k MCP serveru…"
+                      : "Connecting to MCP server…"
+                    : cs
+                      ? "Vystavit tento projekt na MCP"
+                      : "Expose this project to MCP"}
+                </span>
               </button>
             </div>
           ) : (

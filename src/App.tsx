@@ -755,7 +755,10 @@ export default function App() {
         projectTitle={project.title}
         serverInfo={mcp.serverInfo}
         isExposed={mcp.isExposed}
+        isConnecting={mcp.isConnecting}
+        error={mcp.error}
         wsConnected={mcp.wsConnected}
+        transportKind={mcp.transportKind}
         projectId={mcp.projectId}
         pin={mcp.pin}
         accessMode={mcp.accessMode}

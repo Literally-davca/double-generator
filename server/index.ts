@@ -9,7 +9,8 @@ import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { ProjectRegistry } from "./registry.ts";
 import { createDoubleGeneratorMcpServer } from "./mcpTools.ts";
-import type { BrowserToServerMessage } from "./types.ts";
+import type { BrowserChannel, BrowserToServerMessage, McpAccessMode, ServerToBrowserMessage } from "./types.ts";
+import type { DobbleProject } from "../src/types/dobble.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -147,6 +148,183 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
           stats: registry.getStats(),
         }),
       );
+      return;
+    }
+
+    // 1b. HTTP Bridge endpoints (work reliably behind ANY reverse proxy, even if WebSockets are blocked!)
+    if (pathname === "/api/mcp/register" && req.method === "POST") {
+      if (!mcpEnabled) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "MCP is disabled" }));
+        return;
+      }
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as {
+          projectId?: string;
+          project: DobbleProject;
+          clientRevision?: number;
+          accessMode?: McpAccessMode;
+        };
+        const { payload } = registry.registerProject(null, {
+          projectId: body.projectId,
+          project: body.project,
+          clientRevision: body.clientRevision ?? 1,
+          accessMode: body.accessMode,
+        });
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify(payload));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (pathname === "/api/mcp/snapshot" && req.method === "POST") {
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as {
+          projectId: string;
+          project: DobbleProject;
+          clientRevision: number;
+        };
+        const ok = registry.updateSnapshotFromBrowser(body.projectId, body.project, body.clientRevision);
+        res.writeHead(ok ? 200 : 404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (pathname === "/api/mcp/access-mode" && req.method === "POST") {
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as {
+          projectId: string;
+          accessMode: McpAccessMode;
+        };
+        const entry = registry.setAccessMode(body.projectId, body.accessMode);
+        if (!entry) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Project not found" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            projectId: entry.projectId,
+            pin: entry.pin,
+            accessMode: entry.accessMode,
+            connectedAgents: entry.unlockedBySessions.size,
+            activityLog: entry.activityLog,
+          }),
+        );
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (pathname === "/api/mcp/regenerate-pin" && req.method === "POST") {
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as { projectId: string };
+        const entry = registry.regeneratePin(body.projectId);
+        if (!entry) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Project not found" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            projectId: entry.projectId,
+            pin: entry.pin,
+            accessMode: entry.accessMode,
+            connectedAgents: entry.unlockedBySessions.size,
+            activityLog: entry.activityLog,
+          }),
+        );
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (pathname === "/api/mcp/unpublish" && req.method === "POST") {
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as { projectId: string };
+        const ok = registry.unpublish(body.projectId);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (pathname === "/api/mcp/rpc-response" && req.method === "POST") {
+      try {
+        const body = (await readJsonBody(req, maxBytes)) as {
+          requestId: string;
+          ok: boolean;
+          result?: unknown;
+          error?: string;
+          updatedProject?: DobbleProject;
+        };
+        registry.handleRpcResponse(body);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // 1c. Live Browser Bridge SSE stream (automatic fallback when WebSocket Upgrade is blocked by proxy!)
+    if (pathname === "/api/mcp/events" && req.method === "GET") {
+      const pid = urlObj.searchParams.get("projectId") || "";
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      res.write(": connected\n\n");
+
+      let open = true;
+      const sseChannel: BrowserChannel = {
+        kind: "sse",
+        isOpen: () => open && !res.writableEnded,
+        send: (msg: ServerToBrowserMessage) => {
+          if (!open || res.writableEnded) return;
+          res.write(`data: ${JSON.stringify(msg)}\n\n`);
+        },
+        close: () => {
+          open = false;
+          if (!res.writableEnded) res.end();
+        },
+      };
+
+      const attached = registry.attachChannel(pid, sseChannel);
+      if (!attached) {
+        res.write(`data: ${JSON.stringify({ type: "unpublished", projectId: pid })}\n\n`);
+        res.end();
+        return;
+      }
+
+      const heartbeat = setInterval(() => {
+        if (open && !res.writableEnded) res.write(": ping\n\n");
+      }, 20_000);
+
+      req.on("close", () => {
+        open = false;
+        clearInterval(heartbeat);
+        registry.handleChannelDisconnect(sseChannel);
+      });
       return;
     }
 
@@ -311,12 +489,30 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
     }
   });
 
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    const wsChannel: BrowserChannel = {
+      kind: "ws",
+      isOpen: () => ws.readyState === 1,
+      send: (msg: ServerToBrowserMessage) => {
+        if (ws.readyState === 1) ws.send(JSON.stringify(msg));
+      },
+      close: () => {
+        if (ws.readyState <= 1) ws.close();
+      },
+    };
+
+    // If browser already registered via HTTP POST and connected with ?projectId=...
+    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const attachPid = urlObj.searchParams.get("projectId");
+    if (attachPid) {
+      registry.attachChannel(attachPid, wsChannel);
+    }
+
     ws.on("message", (raw) => {
       try {
         const msg = JSON.parse(String(raw)) as BrowserToServerMessage;
         if (msg.type === "register") {
-          registry.registerBrowser(ws, {
+          registry.registerProject(wsChannel, {
             projectId: msg.projectId,
             project: msg.project,
             clientRevision: msg.clientRevision,
@@ -341,7 +537,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
     });
 
     ws.on("close", () => {
-      registry.handleBrowserDisconnect(ws);
+      registry.handleChannelDisconnect(wsChannel);
     });
   });
 

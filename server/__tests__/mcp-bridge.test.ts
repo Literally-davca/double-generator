@@ -299,4 +299,52 @@ describe("Docker MCP Bridge End-to-End (PIN auth, live WS RPC, hybrid offline ca
     browserWs2.close();
     await client.close();
   });
+
+  it("supports HTTP-first registration, pin regeneration, access-mode switch, and clean unpublish (0 exposed projects)", async () => {
+    const regRes = await fetch(`${baseUrl}/api/mcp/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project: makeMockProject("HTTP Proxy Test"),
+        clientRevision: 1,
+        accessMode: "read-write",
+      }),
+    });
+    assert.equal(regRes.status, 200);
+    const reg = (await regRes.json()) as { projectId: string; pin: string };
+    assert.match(reg.pin, /^\d{3}-\d{3}$/);
+
+    // Switch to read-only via HTTP
+    const roRes = await fetch(`${baseUrl}/api/mcp/access-mode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: reg.projectId, accessMode: "read-only" }),
+    });
+    assert.equal(roRes.status, 200);
+    const ro = (await roRes.json()) as { accessMode: string };
+    assert.equal(ro.accessMode, "read-only");
+
+    // Regenerate PIN via HTTP
+    const pinRes = await fetch(`${baseUrl}/api/mcp/regenerate-pin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: reg.projectId }),
+    });
+    assert.equal(pinRes.status, 200);
+    const pinData = (await pinRes.json()) as { pin: string };
+    assert.notEqual(pinData.pin, reg.pin);
+
+    // Unpublish via HTTP -> exposedProjects must drop to 0 immediately
+    const unpubRes = await fetch(`${baseUrl}/api/mcp/unpublish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: reg.projectId }),
+    });
+    assert.equal(unpubRes.status, 200);
+
+    const infoAfter = (await (await fetch(`${baseUrl}/api/mcp/info`)).json()) as {
+      stats: { exposedProjects: number };
+    };
+    assert.equal(infoAfter.stats.exposedProjects, 0);
+  });
 });
