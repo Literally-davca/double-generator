@@ -48,6 +48,87 @@ interface StoredBridgeSession {
 }
 
 const SESSION_STORAGE_KEY = "double-generator:mcp-bridge-session";
+const CLIENT_ASSET_REF = "__CLIENT_ASSET__";
+
+/**
+ * Strips heavy base64 image blobs before sending project snapshots to the Docker MCP server.
+ * Keeps full metadata (ids, captions, crops, aspect ratios, settings, overrides) so
+ * /api/mcp/register and /api/mcp/snapshot stay ~15 KB instead of 50+ MB behind Traefik/Coolify.
+ * Full-res images remain in browser RAM/IndexedDB for instant canvas rendering and exports.
+ */
+function stripProjectForServer(project: DobbleProject): DobbleProject {
+  return {
+    ...project,
+    symbols: project.symbols.map((s) => ({
+      ...s,
+      imageDataUrl: s.imageDataUrl ? CLIENT_ASSET_REF : undefined,
+      croppedDataUrl: s.croppedDataUrl ? CLIENT_ASSET_REF : undefined,
+    })),
+    settings: {
+      ...project.settings,
+      backside: {
+        ...project.settings.backside,
+        imageDataUrl: project.settings.backside.imageDataUrl ? CLIENT_ASSET_REF : null,
+        croppedImageDataUrl: project.settings.backside.croppedImageDataUrl ? CLIENT_ASSET_REF : null,
+      },
+    },
+  };
+}
+
+/**
+ * Restores local browser image data URLs when syncing offline AI edits back from the server,
+ * and bakes any newly uploaded AI images or updated crops.
+ */
+async function rehydrateProjectFromServer(
+  serverProject: DobbleProject,
+  localProject: DobbleProject,
+): Promise<DobbleProject> {
+  const localById = new Map(localProject.symbols.map((s) => [s.id, s]));
+
+  const symbols = await Promise.all(
+    serverProject.symbols.map(async (s) => {
+      const local = localById.get(s.id);
+      if (s.imageDataUrl === CLIENT_ASSET_REF || s.croppedDataUrl === CLIENT_ASSET_REF) {
+        const imageDataUrl = s.imageDataUrl === CLIENT_ASSET_REF ? local?.imageDataUrl : s.imageDataUrl;
+        const cropChanged = local ? JSON.stringify(local.crop) !== JSON.stringify(s.crop) : false;
+        let croppedDataUrl = s.croppedDataUrl === CLIENT_ASSET_REF ? local?.croppedDataUrl : s.croppedDataUrl;
+        if (cropChanged && imageDataUrl) {
+          croppedDataUrl = await bakeCroppedImage(imageDataUrl, s.crop).catch(() => croppedDataUrl);
+        }
+        return { ...s, imageDataUrl, croppedDataUrl };
+      }
+      if (s.kind === "image" && s.imageDataUrl && s.imageDataUrl.startsWith("data:")) {
+        const croppedDataUrl = await bakeCroppedImage(s.imageDataUrl, s.crop).catch(() => s.imageDataUrl);
+        return { ...s, croppedDataUrl };
+      }
+      return s;
+    }),
+  );
+
+  const bs = serverProject.settings.backside;
+  const localBs = localProject.settings.backside;
+  let backImage = bs.imageDataUrl;
+  let backCropped = bs.croppedImageDataUrl;
+  if (backImage === CLIENT_ASSET_REF) {
+    backImage = localBs.imageDataUrl;
+    backCropped = localBs.croppedImageDataUrl;
+  } else if (backImage && backImage.startsWith("data:") && backCropped === backImage) {
+    backCropped = await bakeCroppedImage(backImage, bs.imageCrop, 900).catch(() => backImage);
+  }
+
+  return {
+    ...serverProject,
+    symbols,
+    settings: {
+      ...serverProject.settings,
+      backside: {
+        ...bs,
+        imageDataUrl: backImage,
+        croppedImageDataUrl: backCropped,
+      },
+    },
+  };
+}
 
 function readStoredSession(): StoredBridgeSession | null {
   try {
@@ -255,9 +336,22 @@ export function useMcpBridge(options: {
         }
 
         if (action === "export_artifact") {
-          const format = params.format as "pdf" | "cards-zip" | "sheets-zip";
+          const format = params.format as "pdf" | "cards-zip" | "sheets-zip" | "dobble";
           const transparentPng = params.transparentPng !== false;
           const slug = sanitizeFileSlug(cur.title);
+
+          if (format === "dobble") {
+            const bytes = new TextEncoder().encode(JSON.stringify(cur, null, 2));
+            reply({
+              ok: true,
+              result: {
+                filename: `${slug}.dobble`,
+                mimeType: "application/json",
+                base64: arrayBufferToBase64(bytes),
+              },
+            });
+            return;
+          }
 
           if (format === "pdf") {
             const bytes = await generateDobblePdfBytes(cur);
@@ -577,7 +671,7 @@ export function useMcpBridge(options: {
             revision: revisionRef.current,
           });
         }
-        reply({ ok: true, result: { applied: true }, updatedProject: next });
+        reply({ ok: true, result: { applied: true }, updatedProject: stripProjectForServer(next) });
       } catch (err) {
         reply({ ok: false, error: (err as Error).message });
       }
@@ -747,7 +841,7 @@ export function useMcpBridge(options: {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             projectId: resumeSession?.projectId ?? projectIdRef.current ?? undefined,
-            project: projectRef.current,
+            project: stripProjectForServer(projectRef.current),
             clientRevision: resumeSession?.revision ?? revisionRef.current,
             accessMode: resumeSession?.accessMode ?? accessModeRef.current,
           }),
@@ -759,7 +853,19 @@ export function useMcpBridge(options: {
             const parsed = JSON.parse(errText) as { error?: string };
             if (parsed.error) msg = parsed.error;
           } catch {
-            if (errText) msg = `${msg}: ${errText.slice(0, 120)}`;
+            if (res.status === 502 || res.status === 503 || res.status === 504) {
+              msg =
+                callbacksRef.current.lang === "cs"
+                  ? `HTTP ${res.status} (server / reverse proxy neodpověděl včas)`
+                  : `HTTP ${res.status} (server / reverse proxy timed out)`;
+            } else if (res.status === 413) {
+              msg =
+                callbacksRef.current.lang === "cs"
+                  ? "HTTP 413: Projekt je příliš velký pro limit serveru"
+                  : "HTTP 413: Project payload exceeds server limit";
+            } else if (errText) {
+              msg = `${msg}: ${errText.slice(0, 120)}`;
+            }
           }
           throw new Error(msg);
         }
@@ -792,8 +898,9 @@ export function useMcpBridge(options: {
         });
 
         if (data.syncProject) {
+          const rehydrated = await rehydrateProjectFromServer(data.syncProject, projectRef.current);
           skipNextSnapshotRef.current = true;
-          callbacksRef.current.onSyncFromServer(data.syncProject);
+          callbacksRef.current.onSyncFromServer(rehydrated);
           callbacksRef.current.onToast(
             callbacksRef.current.lang === "cs"
               ? "Dosynchronizovány úpravy od AI z doby nepřítomnosti"
@@ -852,12 +959,13 @@ export function useMcpBridge(options: {
       if (!pid) return;
       revisionRef.current += 1;
       const ws = wsRef.current;
+      const lightweightProject = stripProjectForServer(projectRef.current);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(
           JSON.stringify({
             type: "snapshot_update",
             projectId: pid,
-            project: projectRef.current,
+            project: lightweightProject,
             clientRevision: revisionRef.current,
           }),
         );
@@ -867,7 +975,7 @@ export function useMcpBridge(options: {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             projectId: pid,
-            project: projectRef.current,
+            project: lightweightProject,
             clientRevision: revisionRef.current,
           }),
         }).catch(() => undefined);

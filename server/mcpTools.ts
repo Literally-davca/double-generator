@@ -14,6 +14,20 @@ import type {
 import type { ProjectRegistry } from "./registry.ts";
 import { resolveMcpImageInput } from "./ssrf.ts";
 
+const CLIENT_ASSET_REF = "__CLIENT_ASSET__";
+
+function projectHasClientAssetRefs(project: DobbleProject): boolean {
+  if (
+    project.settings.backside.imageDataUrl === CLIENT_ASSET_REF ||
+    project.settings.backside.croppedImageDataUrl === CLIENT_ASSET_REF
+  ) {
+    return true;
+  }
+  return project.symbols.some(
+    (s) => s.imageDataUrl === CLIENT_ASSET_REF || s.croppedDataUrl === CLIENT_ASSET_REF,
+  );
+}
+
 const DEFAULT_CROP: CropConfig = {
   shape: "free",
   zoom: 1,
@@ -850,9 +864,24 @@ export function createDoubleGeneratorMcpServer(
         let bytes: Buffer;
 
         if (format === "dobble") {
-          filename = `${slug}.dobble`;
-          mimeType = "application/json";
-          bytes = Buffer.from(JSON.stringify(entry.project, null, 2), "utf8");
+          if (entry.browserChannel?.isOpen() && projectHasClientAssetRefs(entry.project)) {
+            const { result } = await registry.callBrowserRpc(entry, "export_artifact", {
+              format: "dobble",
+              transparentPng,
+            });
+            const data = result as { filename: string; mimeType: string; base64: string };
+            filename = data.filename;
+            mimeType = data.mimeType;
+            bytes = Buffer.from(data.base64, "base64");
+          } else if (projectHasClientAssetRefs(entry.project)) {
+            return errorResult(
+              "Browser tab is temporarily closed. Exporting a full .dobble backup with embedded photos requires the editor tab to be open (preset-json export works offline).",
+            );
+          } else {
+            filename = `${slug}.dobble`;
+            mimeType = "application/json";
+            bytes = Buffer.from(JSON.stringify(entry.project, null, 2), "utf8");
+          }
         } else if (format === "preset-json") {
           filename = `${slug}-preset.json`;
           mimeType = "application/json";

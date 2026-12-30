@@ -39,20 +39,33 @@ export interface ServerOptions {
   maxPayloadMb?: number;
 }
 
+class PayloadTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Request body exceeds ${Math.max(1, Math.round(maxBytes / (1024 * 1024)))} MB limit`);
+  }
+}
+
 function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let tooLarge = false;
     req.on("data", (chunk: Buffer) => {
       total += chunk.byteLength;
       if (total > maxBytes) {
-        reject(new Error("Request body too large"));
-        req.destroy();
+        if (!tooLarge) {
+          tooLarge = true;
+          chunks.length = 0; // release memory immediately without resetting socket (avoids Traefik 502)
+        }
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (tooLarge) {
+        reject(new PayloadTooLargeError(maxBytes));
+        return;
+      }
       if (chunks.length === 0) {
         resolve(undefined);
         return;
@@ -65,6 +78,13 @@ function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unkn
     });
     req.on("error", reject);
   });
+}
+
+function sendBodyError(res: http.ServerResponse, err: unknown) {
+  if (res.headersSent || res.writableEnded) return;
+  const status = err instanceof PayloadTooLargeError ? 413 : 400;
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify({ error: (err as Error)?.message || "Bad request" }));
 }
 
 function inferPublicBaseUrl(req: http.IncomingMessage, configuredPublicUrl?: string): string {
@@ -80,8 +100,11 @@ function inferPublicBaseUrl(req: http.IncomingMessage, configuredPublicUrl?: str
 function setCorsHeaders(res: http.ServerResponse) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID");
-  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID",
+  );
+  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, Mcp-Protocol-Version");
 }
 
 function serveStaticDist(distDir: string, reqPath: string, res: http.ServerResponse) {
@@ -127,7 +150,8 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
   const sseTransports = new Map<string, SSEServerTransport>();
 
   const httpServer = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    try {
+    const urlObj = new URL(req.url || "/", "http://localhost");
     const pathname = urlObj.pathname;
 
     // 1. Health & MCP discovery endpoint (used by frontend to show/hide "Vystavit na MCP")
@@ -174,8 +198,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(JSON.stringify(payload));
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -191,8 +214,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         res.writeHead(ok ? 200 : 404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok }));
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -220,8 +242,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
           }),
         );
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -246,8 +267,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
           }),
         );
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -259,8 +279,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok }));
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -278,8 +297,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
       } catch (err) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: (err as Error).message }));
+        sendBodyError(res, err);
       }
       return;
     }
@@ -435,10 +453,22 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         return;
       }
       const capturedBase = inferPublicBaseUrl(req, configuredPublicUrl);
+      res.setHeader("X-Accel-Buffering", "no");
       const transport = new SSEServerTransport("/messages", res);
       const sid = transport.sessionId;
       sseTransports.set(sid, transport);
+      const sseHeartbeat = setInterval(() => {
+        if (!res.writableEnded) {
+          try {
+            res.write(": ping\n\n");
+          } catch {
+            clearInterval(sseHeartbeat);
+          }
+        }
+      }, 20_000);
+      sseHeartbeat.unref?.();
       res.on("close", () => {
+        clearInterval(sseHeartbeat);
         sseTransports.delete(sid);
         registry.removeMcpSession(sid);
       });
@@ -461,7 +491,8 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
         await transport.handlePostMessage(req, res, body);
       } catch (err) {
         if (!res.headersSent) {
-          res.writeHead(500, { "Content-Type": "application/json" });
+          const status = err instanceof PayloadTooLargeError ? 413 : 500;
+          res.writeHead(status, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: (err as Error).message }));
         }
       }
@@ -470,7 +501,21 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
 
     // 5. Static frontend assets (dist/)
     serveStaticDist(distDir, pathname, res);
+    } catch (err) {
+      console.error("Unhandled HTTP request error:", err);
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: (err as Error)?.message || "Internal server error" }));
+      }
+    }
   });
+
+  // Reverse-proxy (Traefik / Coolify / Nginx) friendly timeouts:
+  // - keepAliveTimeout > proxy idle timeout prevents 502 Bad Gateway on reused sockets
+  // - requestTimeout = 0 prevents killing long-lived SSE streams (/mcp, /sse, /api/mcp/events)
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
+  httpServer.requestTimeout = 0;
 
   // WebSocket Bridge for browser editor tabs (/ws/bridge)
   const wss = new WebSocketServer({
@@ -479,7 +524,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
   });
 
   httpServer.on("upgrade", (req, socket, head) => {
-    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const urlObj = new URL(req.url || "/", "http://localhost");
     if (urlObj.pathname === "/ws/bridge" && mcpEnabled) {
       wss.handleUpgrade(req, socket, head, (ws) => {
         wss.emit("connection", ws, req);
@@ -502,7 +547,7 @@ export function createDoubleGeneratorServer(options: ServerOptions = {}) {
     };
 
     // If browser already registered via HTTP POST and connected with ?projectId=...
-    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const urlObj = new URL(req.url || "/", "http://localhost");
     const attachPid = urlObj.searchParams.get("projectId");
     if (attachPid) {
       registry.attachChannel(attachPid, wsChannel);
@@ -561,6 +606,13 @@ const isMain =
   path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
+  process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled promise rejection in MCP server:", reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("Uncaught exception in MCP server:", err);
+  });
+
   const port = Number(process.env.PORT) || 8080;
   const host = process.env.HOST || "0.0.0.0";
   const { httpServer } = createDoubleGeneratorServer({ port, host });

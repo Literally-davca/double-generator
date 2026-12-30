@@ -347,4 +347,89 @@ describe("Docker MCP Bridge End-to-End (PIN auth, live WS RPC, hybrid offline ca
     };
     assert.equal(infoAfter.stats.exposedProjects, 0);
   });
+
+  it("returns clean HTTP 413 instead of dropping the socket when request body exceeds maxPayloadMb", async () => {
+    const tinySrv = createDoubleGeneratorServer({ maxPayloadMb: 0.001 }); // ~1 KB
+    await new Promise<void>((resolve) => tinySrv.httpServer.listen(0, "127.0.0.1", resolve));
+    const port = (tinySrv.httpServer.address() as AddressInfo).port;
+    try {
+      const bigBody = JSON.stringify({ padding: "x".repeat(4096) });
+      const res = await fetch(`http://127.0.0.1:${port}/api/mcp/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bigBody,
+      });
+      assert.equal(res.status, 413);
+      const data = (await res.json()) as { error: string };
+      assert.match(data.error, /exceeds/i);
+    } finally {
+      await tinySrv.close();
+    }
+  });
+
+  it("keeps lightweight __CLIENT_ASSET__ snapshots working and delegates full .dobble export to online browser", async () => {
+    const stripped = makeMockProject("Photo Deck");
+    stripped.symbols.push({
+      id: "img-1",
+      kind: "image",
+      caption: "Pes",
+      imageDataUrl: "__CLIENT_ASSET__",
+      croppedDataUrl: "__CLIENT_ASSET__",
+      crop: { shape: "circle", zoom: 1, offsetX: 0, offsetY: 0, rotation: 0, aspectRatio: 1 },
+    });
+
+    const regRes = await fetch(`${baseUrl}/api/mcp/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project: stripped, clientRevision: 1 }),
+    });
+    assert.equal(regRes.status, 200);
+    const reg = (await regRes.json()) as { projectId: string; pin: string };
+
+    // Attach WS channel to handle full .dobble export with real browser image data
+    const ws = new WebSocket(`${wsUrl}?projectId=${encodeURIComponent(reg.projectId)}`);
+    await new Promise<void>((resolve) => ws.once("open", resolve));
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === "rpc_request" && msg.action === "export_artifact" && msg.params.format === "dobble") {
+        const fullJson = JSON.stringify({ ...stripped, restoredFromBrowser: true });
+        ws.send(
+          JSON.stringify({
+            type: "rpc_response",
+            requestId: msg.requestId,
+            ok: true,
+            result: {
+              filename: "photo-deck.dobble",
+              mimeType: "application/json",
+              base64: Buffer.from(fullJson, "utf8").toString("base64"),
+            },
+          }),
+        );
+      }
+    });
+
+    const transport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`));
+    const client = new Client({ name: "photo-test-agent", version: "1.0.0" });
+    await client.connect(transport);
+
+    const conn = await client.callTool({ name: "connect_project", arguments: { pin: reg.pin } });
+    const summary = JSON.parse((conn.content as Array<{ text: string }>)[0].text);
+    assert.equal(summary.symbols[1].hasImage, true);
+
+    const exp = await client.callTool({
+      name: "export_artifact",
+      arguments: { projectId: reg.projectId, format: "dobble" },
+    });
+    const expData = JSON.parse((exp.content as Array<{ text: string }>)[0].text);
+    const dlText = await (await fetch(expData.downloadUrl)).text();
+    assert.equal(JSON.parse(dlText).restoredFromBrowser, true);
+
+    ws.close();
+    await client.close();
+    await fetch(`${baseUrl}/api/mcp/unpublish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: reg.projectId }),
+    });
+  });
 });
