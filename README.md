@@ -26,16 +26,23 @@ npm run build:portable
 ### 2. Lokální webový server v prohlížeči (`start.cmd`)
 Poklepáním na `start.cmd` se nastartuje lokální webový server (`http://127.0.0.1:4173`) a otevře aplikaci v prohlížeči.
 
-### 3. Docker / Docker Compose
+### 3. Docker / Docker Compose (včetně MCP rozcestníku pro AI)
 ```bash
 docker compose up -d --build
 # Aplikace běží na http://localhost:8080
+# MCP endpointy: http://localhost:8080/mcp (Streamable HTTP) a /sse (legacy SSE)
 ```
+V Docker verzi se v horní liště editoru automaticky zobrazí tlačítko **Vystavit na MCP**:
+- Kliknutím se projekt propojí s Docker serverem přes WebSocket a vygeneruje se jedinečný **6místný PIN** + hotový **prvotní prompt pro AI**.
+- Bez PINu AI nevidí žádné cizí projekty; data leží pouze v **RAM** serveru (po zavření záložky automaticky vyprší po 15 minutách přes `MCP_SESSION_TTL_MINUTES=15`, po kliknutí na *Ukončit vystavení* se smažou okamžitě).
+- AI může karty prohlížet jako reálné PNG náhledy (`render_card_preview`), upravovat nastavení/symboly/zadní stranu, generovat vlastní SVG ikony nebo stahovat obrázky z veřejných HTTPS URL (s SSRF ochranou), přepínat režim *Čtení i úpravy / Pouze čtení*, vše vracet přes `Ctrl+Z` a exportovat dočasné odkazy na PDF/ZIP.
+- V samostatné portable `double-generator.exe` zůstává MCP tlačítko automaticky skryté.
 
 ### 4. Vývoj & testy
 ```bash
 npm install
-npm test        # 15 unit testů (matematika PG(2,q), OBB/SAT packing, duplex)
-npm run dev     # http://127.0.0.1:5173
-npm run build   # Produkční build do dist/
+npm test          # unit testy (matematika, packing, duplex) + end-to-end MCP bridge testy
+npm run dev       # http://127.0.0.1:5173
+npm run build     # Produkční web build do dist/
+npm run build:server && npm run start:server  # Lokální spuštění Docker/MCP serveru na :8080
 ```

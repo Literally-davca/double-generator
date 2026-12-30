@@ -6,4 +6,11 @@ services:
     container_name: double-generator
     ports:
       - "8080:8080"
+    environment:
+      - PORT=8080
+      - MCP_ENABLED=true
+      - MCP_SESSION_TTL_MINUTES=15
+      - MCP_MAX_PAYLOAD_MB=50
+      # Optional: set public URL behind reverse proxy (e.g. https://dobble.example.com)
+      # - PUBLIC_URL=https://dobble.example.com
     restart: unless-stopped

@@ -1,7 +1,9 @@
 node_modules
 dist
+server-dist
 desktop
 *.exe
+*.exe~
 *.tsbuildinfo
 .git
 .github

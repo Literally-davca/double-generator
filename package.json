@@ -6,22 +6,29 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=server-dist/index.mjs",
+    "start:server": "node server-dist/index.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts",
+    "test": "node --experimental-strip-types --test src/lib/__tests__/*.test.ts server/__tests__/*.test.ts",
     "build:portable": "powershell -ExecutionPolicy Bypass -File scripts/build-portable.ps1"
   },
   "dependencies": {
     "@mdi/js": "^7.4.47",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.3"

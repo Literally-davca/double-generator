@@ -28,6 +28,10 @@ export interface EditorHeaderProps {
   onRibbonModeChange: (mode: RibbonMode) => void;
   onOpenPrint: () => void;
   onOpenExport: () => void;
+  mcpAvailable?: boolean;
+  mcpExposed?: boolean;
+  mcpConnectedAgents?: number;
+  onOpenMcp?: () => void;
   children?: React.ReactNode;
 }
 
@@ -65,6 +69,10 @@ export function EditorHeader({
   onRibbonModeChange,
   onOpenPrint,
   onOpenExport,
+  mcpAvailable = false,
+  mcpExposed = false,
+  mcpConnectedAgents = 0,
+  onOpenMcp,
   children,
 }: EditorHeaderProps) {
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key);
@@ -288,6 +296,38 @@ export function EditorHeader({
               EN
             </button>
           </div>
+
+          {mcpAvailable && onOpenMcp && (
+            <button
+              type="button"
+              onClick={onOpenMcp}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-[12.5px] font-semibold transition-colors ${
+                mcpExposed
+                  ? "border-success-line bg-success-tint text-success hover:bg-success-line"
+                  : "border-accent-selected bg-accent-tint text-primary hover:bg-accent-selected"
+              }`}
+              title={
+                mcpExposed
+                  ? lang === "cs"
+                    ? "Projekt je vystavený na MCP (klikni pro PIN a správu)"
+                    : "Project exposed on MCP (click for PIN & controls)"
+                  : lang === "cs"
+                    ? "Vystavit tento projekt pro AI přes MCP"
+                    : "Expose this project to AI via MCP"
+              }
+            >
+              <MdiIcon path={mcpExposed ? ICONS.mcpOnline : ICONS.mcpOffline} size={15} />
+              <span className="hidden sm:inline">
+                {mcpExposed
+                  ? mcpConnectedAgents > 0
+                    ? `MCP Online (${mcpConnectedAgents})`
+                    : "MCP Online"
+                  : lang === "cs"
+                    ? "Vystavit na MCP"
+                    : "Expose MCP"}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

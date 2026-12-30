@@ -22,8 +22,10 @@ import { CropModal } from "./components/CropModal";
 import { SymbolLightbox } from "./components/SymbolLightbox";
 import { ExportModal } from "./components/ExportModal";
 import { PrintDialog } from "./components/PrintDialog";
+import { McpModal } from "./components/McpModal";
 import { StatusBar } from "./components/StatusBar";
 import { OnboardingFlow } from "./components/OnboardingFlow";
+import { useMcpBridge } from "./hooks/useMcpBridge";
 import { ICONS, MdiIcon } from "./components/icons";
 
 export default function App() {
@@ -48,6 +50,7 @@ export default function App() {
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [printPageUrls, setPrintPageUrls] = useState<string[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -67,6 +70,20 @@ export default function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2800);
   }, []);
+
+  const mcp = useMcpBridge({
+    project,
+    hydrated: store.hydrated,
+    lang,
+    onApplyAiProject: (next, summary) => {
+      store.replaceEntireProject(next);
+      showToast(summary);
+    },
+    onSyncFromServer: (next) => {
+      store.replaceEntireProject(next);
+    },
+    onToast: showToast,
+  });
 
   const variant = useMemo(
     () => getVariantInfo(project.settings.symbolsPerCard),
@@ -365,6 +382,13 @@ export default function App() {
         onRibbonModeChange={setRibbonMode}
         onOpenPrint={() => setPrintOpen(true)}
         onOpenExport={() => setExportOpen(true)}
+        mcpAvailable={mcp.mcpAvailable}
+        mcpExposed={mcp.isExposed}
+        mcpConnectedAgents={mcp.connectedAgents}
+        onOpenMcp={() => {
+          if (!mcp.isExposed) mcp.exposeProject();
+          setMcpOpen(true);
+        }}
       >
         <EditorRibbon
           lang={lang}
@@ -722,6 +746,26 @@ export default function App() {
         onClose={() => setPrintOpen(false)}
         onUpdatePrint={store.updatePrintSettings}
         onPreparePrintImages={setPrintPageUrls}
+      />
+
+      <McpModal
+        lang={lang}
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        projectTitle={project.title}
+        serverInfo={mcp.serverInfo}
+        isExposed={mcp.isExposed}
+        wsConnected={mcp.wsConnected}
+        projectId={mcp.projectId}
+        pin={mcp.pin}
+        accessMode={mcp.accessMode}
+        connectedAgents={mcp.connectedAgents}
+        activityLog={mcp.activityLog}
+        onExpose={mcp.exposeProject}
+        onUnpublish={mcp.unpublishProject}
+        onSetAccessMode={mcp.setAccessMode}
+        onRegeneratePin={mcp.regeneratePin}
+        onToast={showToast}
       />
 
       {/* Print-Only Sheet Container with exact physical page sizing */}

@@ -1,0 +1,376 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { ProjectRegistry } from "./registry.ts";
+import { createDoubleGeneratorMcpServer } from "./mcpTools.ts";
+import type { BrowserToServerMessage } from "./types.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".json": "application/json; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
+
+export interface ServerOptions {
+  port?: number;
+  host?: string;
+  distDir?: string;
+  publicUrl?: string;
+  mcpEnabled?: boolean;
+  sessionTtlMinutes?: number;
+  maxPayloadMb?: number;
+}
+
+function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (chunks.length === 0) {
+        resolve(undefined);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function inferPublicBaseUrl(req: http.IncomingMessage, configuredPublicUrl?: string): string {
+  if (configuredPublicUrl && configuredPublicUrl.trim().length > 0) {
+    return configuredPublicUrl.trim().replace(/\/+$/, "");
+  }
+  const protoHeader = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0]?.trim();
+  const proto = protoHeader || "http";
+  const host = (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0]?.trim() || req.headers.host || "localhost:8080";
+  return `${proto}://${host}`;
+}
+
+function setCorsHeaders(res: http.ServerResponse) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Last-Event-ID");
+  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+}
+
+function serveStaticDist(distDir: string, reqPath: string, res: http.ServerResponse) {
+  const safePath = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
+  let target = path.join(distDir, safePath === "/" ? "index.html" : safePath);
+
+  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    target = path.join(distDir, "index.html");
+  }
+
+  if (!fs.existsSync(target)) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Frontend dist/ not built yet. Run `npm run build`.");
+    return;
+  }
+
+  const ext = path.extname(target).toLowerCase();
+  const mime = MIME_TYPES[ext] || "application/octet-stream";
+  const cacheControl = reqPath.startsWith("/assets/")
+    ? "public, max-age=2592000, immutable"
+    : "no-cache";
+
+  res.writeHead(200, {
+    "Content-Type": mime,
+    "Cache-Control": cacheControl,
+  });
+  fs.createReadStream(target).pipe(res);
+}
+
+export function createDoubleGeneratorServer(options: ServerOptions = {}) {
+  const mcpEnabled = options.mcpEnabled ?? (process.env.MCP_ENABLED !== "false");
+  const sessionTtlMinutes = options.sessionTtlMinutes ?? (Number(process.env.MCP_SESSION_TTL_MINUTES) || 15);
+  const maxPayloadMb = options.maxPayloadMb ?? (Number(process.env.MCP_MAX_PAYLOAD_MB) || 50);
+  const maxBytes = maxPayloadMb * 1024 * 1024;
+  const distDir = options.distDir ?? path.resolve(__dirname, "..", "dist");
+  const configuredPublicUrl = options.publicUrl ?? process.env.PUBLIC_URL ?? "";
+
+  const registry = new ProjectRegistry(sessionTtlMinutes);
+
+  // Active MCP Streamable HTTP sessions keyed by Mcp-Session-Id
+  const streamableTransports = new Map<string, StreamableHTTPServerTransport>();
+  // Active Legacy SSE sessions keyed by transport.sessionId
+  const sseTransports = new Map<string, SSEServerTransport>();
+
+  const httpServer = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    const pathname = urlObj.pathname;
+
+    // 1. Health & MCP discovery endpoint (used by frontend to show/hide "Vystavit na MCP")
+    if (pathname === "/api/mcp/info" && req.method === "GET") {
+      const base = inferPublicBaseUrl(req, configuredPublicUrl);
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(
+        JSON.stringify({
+          enabled: mcpEnabled,
+          ttlMinutes: sessionTtlMinutes,
+          maxPayloadMb,
+          publicUrl: base,
+          endpoints: {
+            streamableHttp: `${base}/mcp`,
+            sse: `${base}/sse`,
+            bridgeWs: "/ws/bridge",
+          },
+          stats: registry.getStats(),
+        }),
+      );
+      return;
+    }
+
+    // 2. Temporary download endpoint for AI-exported PDF / ZIP / .dobble / JSON (RAM, TTL 10m)
+    if (pathname.startsWith("/api/mcp/downloads/") && req.method === "GET") {
+      const parts = pathname.slice("/api/mcp/downloads/".length).split("/");
+      const token = parts[0] || "";
+      const dl = registry.getTempDownload(token);
+      if (!dl) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Download link expired or not found.");
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": dl.mimeType,
+        "Content-Length": String(dl.bytes.byteLength),
+        "Content-Disposition": `attachment; filename="${dl.filename.replace(/"/g, "")}"`,
+        "Cache-Control": "no-store",
+      });
+      res.end(dl.bytes);
+      return;
+    }
+
+    // 3. Modern MCP Streamable HTTP endpoint (/mcp)
+    if (pathname === "/mcp") {
+      setCorsHeaders(res);
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (!mcpEnabled) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "MCP is disabled on this server" }));
+        return;
+      }
+
+      try {
+        const sessionIdHeader = req.headers["mcp-session-id"] as string | undefined;
+
+        if (req.method === "POST") {
+          const body = await readJsonBody(req, maxBytes);
+          let transport = sessionIdHeader ? streamableTransports.get(sessionIdHeader) : undefined;
+
+          if (!transport && !sessionIdHeader && isInitializeRequest(body)) {
+            const newSessionId = crypto.randomUUID();
+            const capturedBase = inferPublicBaseUrl(req, configuredPublicUrl);
+            transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: () => newSessionId,
+              onsessioninitialized: (sid) => {
+                streamableTransports.set(sid, transport!);
+              },
+            });
+            transport.onclose = () => {
+              const sid = transport?.sessionId;
+              if (sid) {
+                streamableTransports.delete(sid);
+                registry.removeMcpSession(sid);
+              }
+            };
+            const mcpServer = createDoubleGeneratorMcpServer(
+              registry,
+              newSessionId,
+              () => capturedBase,
+            );
+            await mcpServer.connect(transport);
+          } else if (!transport) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                error: { code: -32000, message: "Bad Request: No valid Mcp-Session-Id" },
+                id: null,
+              }),
+            );
+            return;
+          }
+
+          await transport.handleRequest(req, res, body);
+          return;
+        }
+
+        if (req.method === "GET" || req.method === "DELETE") {
+          const transport = sessionIdHeader ? streamableTransports.get(sessionIdHeader) : undefined;
+          if (!transport) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Invalid or missing Mcp-Session-Id" }));
+            return;
+          }
+          await transport.handleRequest(req, res);
+          return;
+        }
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        }
+        return;
+      }
+    }
+
+    // 4. Legacy MCP SSE endpoint (/sse + /messages)
+    if (pathname === "/sse" && req.method === "GET") {
+      setCorsHeaders(res);
+      if (!mcpEnabled) {
+        res.writeHead(404);
+        res.end("MCP disabled");
+        return;
+      }
+      const capturedBase = inferPublicBaseUrl(req, configuredPublicUrl);
+      const transport = new SSEServerTransport("/messages", res);
+      const sid = transport.sessionId;
+      sseTransports.set(sid, transport);
+      res.on("close", () => {
+        sseTransports.delete(sid);
+        registry.removeMcpSession(sid);
+      });
+      const mcpServer = createDoubleGeneratorMcpServer(registry, sid, () => capturedBase);
+      await mcpServer.connect(transport);
+      return;
+    }
+
+    if (pathname === "/messages" && req.method === "POST") {
+      setCorsHeaders(res);
+      const sid = urlObj.searchParams.get("sessionId") || "";
+      const transport = sseTransports.get(sid);
+      if (!transport) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unknown SSE sessionId" }));
+        return;
+      }
+      try {
+        const body = await readJsonBody(req, maxBytes);
+        await transport.handlePostMessage(req, res, body);
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: (err as Error).message }));
+        }
+      }
+      return;
+    }
+
+    // 5. Static frontend assets (dist/)
+    serveStaticDist(distDir, pathname, res);
+  });
+
+  // WebSocket Bridge for browser editor tabs (/ws/bridge)
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: maxBytes,
+  });
+
+  httpServer.on("upgrade", (req, socket, head) => {
+    const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    if (urlObj.pathname === "/ws/bridge" && mcpEnabled) {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  wss.on("connection", (ws) => {
+    ws.on("message", (raw) => {
+      try {
+        const msg = JSON.parse(String(raw)) as BrowserToServerMessage;
+        if (msg.type === "register") {
+          registry.registerBrowser(ws, {
+            projectId: msg.projectId,
+            project: msg.project,
+            clientRevision: msg.clientRevision,
+            accessMode: msg.accessMode,
+          });
+        } else if (msg.type === "snapshot_update") {
+          registry.updateSnapshotFromBrowser(msg.projectId, msg.project, msg.clientRevision);
+        } else if (msg.type === "set_access_mode") {
+          registry.setAccessMode(msg.projectId, msg.accessMode);
+        } else if (msg.type === "regenerate_pin") {
+          registry.regeneratePin(msg.projectId);
+        } else if (msg.type === "unpublish") {
+          registry.unpublish(msg.projectId);
+        } else if (msg.type === "rpc_response") {
+          registry.handleRpcResponse(msg);
+        } else if (msg.type === "ping") {
+          ws.send(JSON.stringify({ type: "pong" }));
+        }
+      } catch (err) {
+        console.warn("Invalid WebSocket bridge message:", (err as Error).message);
+      }
+    });
+
+    ws.on("close", () => {
+      registry.handleBrowserDisconnect(ws);
+    });
+  });
+
+  const close = async () => {
+    registry.dispose();
+    for (const t of streamableTransports.values()) {
+      await t.close().catch(() => undefined);
+    }
+    streamableTransports.clear();
+    sseTransports.clear();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  };
+
+  return { httpServer, wss, registry, close };
+}
+
+// Run directly when executed as main module
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  const port = Number(process.env.PORT) || 8080;
+  const host = process.env.HOST || "0.0.0.0";
+  const { httpServer } = createDoubleGeneratorServer({ port, host });
+  httpServer.listen(port, host, () => {
+    console.log(
+      `Double Generator Docker/MCP server listening on http://${host}:${port} (MCP: /mcp & /sse, Bridge: /ws/bridge)`,
+    );
+  });
+}
